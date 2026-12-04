@@ -1,22 +1,50 @@
+import asyncio
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 
-from .api import assets, events, index, models, search, session, workspaces
+from .api import assets, events, index, models, search, session, settings as settings_api, workspaces
 from .api.deps import get_token, is_authorized
 from .config import Settings
 from .core.db import Database
 from .core.events import EventBus
+from .core.settings_store import get_bool
+from .core.workspaces import list_workspaces
 from .indexing.pipeline import IndexPipeline
 from .indexing.runner import IndexRunner
+from .indexing.watcher import WorkspaceWatcher
 from .models.manager import ModelManager
 from .models.manifest import load_manifest
 from .search.embedder import ClipEmbedder
 from .search.image_query import ImageQueryCache
 
 
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    app.state.bus.bind_loop(asyncio.get_running_loop())
+    app.state.model_manager.start_if_installed()
+    runner = app.state.runner
+    watcher = WorkspaceWatcher(runner)
+    app.state.watcher = watcher
+    database = app.state.database
+    workspace_list = list_workspaces(database)
+    if get_bool(database, "auto_scan_on_start", True):
+        for workspace in workspace_list:
+            if workspace.enabled:
+                runner.request_scan(workspace.id)
+    if get_bool(database, "watch_enabled", True):
+        watcher.start(workspace_list)
+    try:
+        yield
+    finally:
+        watcher.stop()
+        runner.shutdown()
+
+
 def create_app(settings: Settings) -> FastAPI:
-    app = FastAPI(title="AssetFinder Engine", version=settings.version)
+    app = FastAPI(title="AssetFinder Engine", version=settings.version, lifespan=lifespan)
     database = Database(settings.db_path)
     database.initialize()
     bus = EventBus()
@@ -37,6 +65,7 @@ def create_app(settings: Settings) -> FastAPI:
     app.state.embedder = None
     app.state.image_cache = ImageQueryCache(settings.tmp_dir)
     app.state.model_manager = manager
+    app.state.watcher = None
 
     @app.middleware("http")
     async def token_guard(request: Request, call_next):
@@ -58,6 +87,7 @@ def create_app(settings: Settings) -> FastAPI:
     app.include_router(events.router)
     app.include_router(search.router)
     app.include_router(models.router)
+    app.include_router(settings_api.router)
 
     app.add_middleware(
         CORSMiddleware,

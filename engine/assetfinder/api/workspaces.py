@@ -1,13 +1,13 @@
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
+from ..core.cleanup import delete_workspace_data
 from ..core.db import Database
 from ..core.workspaces import (
     Workspace,
     WorkspaceError,
     WorkspaceNotFound,
     add_workspace,
-    delete_workspace,
     get_workspace,
     list_workspaces,
     update_workspace,
@@ -49,6 +49,14 @@ def _bad_request(exc: Exception) -> HTTPException:
     )
 
 
+def _refresh_watcher(request: Request) -> None:
+    watcher = getattr(request.app.state, "watcher", None)
+    if watcher is not None:
+        watcher.update(
+            [workspace for workspace in list_workspaces(_database(request)) if workspace.enabled]
+        )
+
+
 def _not_found(workspace_id: str) -> HTTPException:
     return HTTPException(
         status_code=404,
@@ -67,6 +75,7 @@ def create_workspace(body: AddWorkspaceBody, request: Request) -> dict:
         workspace = add_workspace(_database(request), body.path, body.name)
     except WorkspaceError as exc:
         raise _bad_request(exc) from exc
+    _refresh_watcher(request)
     return _serialize(workspace)
 
 
@@ -88,15 +97,22 @@ def patch_workspace(workspace_id: str, body: UpdateWorkspaceBody, request: Reque
         raise _not_found(workspace_id) from exc
     except WorkspaceError as exc:
         raise _bad_request(exc) from exc
+    _refresh_watcher(request)
     return _serialize(workspace)
 
 
 @router.delete("/api/workspaces/{workspace_id}")
 def remove_workspace(workspace_id: str, request: Request) -> dict:
     try:
-        delete_workspace(_database(request), workspace_id)
+        delete_workspace_data(
+            _database(request),
+            workspace_id,
+            request.app.state.settings,
+            getattr(request.app.state, "vectors", None),
+        )
     except WorkspaceNotFound as exc:
         raise _not_found(workspace_id) from exc
+    _refresh_watcher(request)
     return {"deleted": workspace_id}
 
 
