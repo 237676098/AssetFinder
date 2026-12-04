@@ -17,6 +17,7 @@ dependencies = [
     "torchvision>=0.19",
     "httpx>=0.28",
     "python-multipart>=0.0.20",
+    "pylance>=15.0.0",
 ]
 
 [dependency-groups]
