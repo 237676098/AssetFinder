@@ -118,6 +118,30 @@ def discover_workspace(root: Path, exclude_globs: Sequence[str]) -> list[Discove
             claimed |= spine_files
 
     for path in files:
+        suffix = path.suffix.lower()
+        if suffix not in {".json", ".skel"} or path.resolve() in claimed:
+            continue
+        if suffix == ".json" and not _valid_spine_json(path):
+            continue
+        base = path.stem
+        related = {path}
+        skel_path = path.parent / f"{base}.skel"
+        if skel_path in file_set:
+            related.add(skel_path)
+        preview_path = path.parent / f"{base}.png"
+        if preview_path in file_set:
+            related.add(preview_path)
+        assets.append(
+            DiscoveredAsset(
+                kind="spine",
+                primary_path=path,
+                related_paths=tuple(sorted(related, key=lambda item: item.as_posix())),
+                display_name=base,
+            )
+        )
+        claimed |= {item.resolve() for item in related}
+
+    for path in files:
         if path.resolve() in claimed:
             continue
         suffix = path.suffix.lower()

@@ -1,0 +1,223 @@
+import json
+from dataclasses import dataclass
+from typing import Sequence
+
+from .db import Database
+from .models import FileStat
+
+
+class AssetNotFound(KeyError):
+    pass
+
+
+@dataclass(frozen=True)
+class AssetRecord:
+    id: str
+    workspace_id: str
+    kind: str
+    primary_path: str
+    related_paths: tuple[str, ...]
+    display_name: str
+    status: str
+    fingerprint: str
+    caption: str
+    thumbnail_key: str | None
+    preview_key: str | None
+    width: int | None
+    height: int | None
+    size_bytes: int | None
+    mtime: float | None
+    meta: dict
+    embedding_version: str | None
+    indexed_at: float
+    error: str | None
+
+
+@dataclass(frozen=True)
+class AssetCard:
+    id: str
+    workspace_id: str
+    kind: str
+    display_name: str
+    primary_path: str
+    status: str
+    thumbnail_key: str | None
+    width: int | None
+    height: int | None
+    meta: dict
+    caption: str
+    score: float | None = None
+
+
+def _row_to_record(row) -> AssetRecord:
+    return AssetRecord(
+        id=row["id"],
+        workspace_id=row["workspace_id"],
+        kind=row["kind"],
+        primary_path=row["primary_path"],
+        related_paths=tuple(json.loads(row["related_paths"])),
+        display_name=row["display_name"],
+        status=row["status"],
+        fingerprint=row["fingerprint"],
+        caption=row["caption"],
+        thumbnail_key=row["thumbnail_key"],
+        preview_key=row["preview_key"],
+        width=row["width"],
+        height=row["height"],
+        size_bytes=row["size_bytes"],
+        mtime=row["mtime"],
+        meta=json.loads(row["meta"]),
+        embedding_version=row["embedding_version"],
+        indexed_at=row["indexed_at"],
+        error=row["error"],
+    )
+
+
+def _row_to_card(row) -> AssetCard:
+    return AssetCard(
+        id=row["id"],
+        workspace_id=row["workspace_id"],
+        kind=row["kind"],
+        display_name=row["display_name"],
+        primary_path=row["primary_path"],
+        status=row["status"],
+        thumbnail_key=row["thumbnail_key"],
+        width=row["width"],
+        height=row["height"],
+        meta=json.loads(row["meta"]),
+        caption=row["caption"],
+    )
+
+
+def save_asset(db: Database, record: AssetRecord, files: Sequence[FileStat]) -> None:
+    with db.connect() as conn:
+        conn.execute(
+            "insert into assets (id, workspace_id, kind, primary_path, related_paths,"
+            " display_name, status, fingerprint, caption, thumbnail_key, preview_key,"
+            " width, height, size_bytes, mtime, meta, embedding_version, indexed_at, error)"
+            " values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            " on conflict(id) do update set"
+            " workspace_id=excluded.workspace_id, kind=excluded.kind,"
+            " primary_path=excluded.primary_path, related_paths=excluded.related_paths,"
+            " display_name=excluded.display_name, status=excluded.status,"
+            " fingerprint=excluded.fingerprint, caption=excluded.caption,"
+            " thumbnail_key=excluded.thumbnail_key, preview_key=excluded.preview_key,"
+            " width=excluded.width, height=excluded.height, size_bytes=excluded.size_bytes,"
+            " mtime=excluded.mtime, meta=excluded.meta,"
+            " embedding_version=excluded.embedding_version, indexed_at=excluded.indexed_at,"
+            " error=excluded.error",
+            (
+                record.id,
+                record.workspace_id,
+                record.kind,
+                record.primary_path,
+                json.dumps(record.related_paths, ensure_ascii=False),
+                record.display_name,
+                record.status,
+                record.fingerprint,
+                record.caption,
+                record.thumbnail_key,
+                record.preview_key,
+                record.width,
+                record.height,
+                record.size_bytes,
+                record.mtime,
+                json.dumps(record.meta, ensure_ascii=False),
+                record.embedding_version,
+                record.indexed_at,
+                record.error,
+            ),
+        )
+        conn.execute("delete from asset_files where asset_id = ?", (record.id,))
+        conn.executemany(
+            "insert into asset_files (asset_id, path, size, mtime, hash) values (?, ?, ?, ?, ?)",
+            [
+                (record.id, stat.path, stat.size, stat.mtime, None)
+                for stat in files
+            ],
+        )
+
+
+def delete_assets(db: Database, ids: Sequence[str]) -> None:
+    if not ids:
+        return
+    placeholders = ",".join("?" for _ in ids)
+    with db.connect() as conn:
+        conn.execute(f"delete from assets where id in ({placeholders})", tuple(ids))
+
+
+def get_asset(db: Database, asset_id: str) -> AssetRecord:
+    with db.connect() as conn:
+        row = conn.execute("select * from assets where id = ?", (asset_id,)).fetchone()
+    if row is None:
+        raise AssetNotFound(asset_id)
+    return _row_to_record(row)
+
+
+def list_assets_of_workspace(db: Database, workspace_id: str) -> list[AssetRecord]:
+    with db.connect() as conn:
+        rows = conn.execute(
+            "select * from assets where workspace_id = ?",
+            (workspace_id,),
+        ).fetchall()
+    return [_row_to_record(row) for row in rows]
+
+
+def asset_files_of(db: Database, asset_id: str) -> list[FileStat]:
+    with db.connect() as conn:
+        rows = conn.execute(
+            "select path, size, mtime from asset_files where asset_id = ? order by path",
+            (asset_id,),
+        ).fetchall()
+    return [FileStat(row["path"], row["size"], row["mtime"]) for row in rows]
+
+
+def list_asset_cards(
+    db: Database,
+    *,
+    kind: str,
+    workspace_id: str | None,
+    only_ready: bool,
+    offset: int,
+    limit: int,
+) -> tuple[list[AssetCard], int]:
+    clauses = ["w.enabled = 1"]
+    params: list = []
+    if kind != "all":
+        clauses.append("a.kind = ?")
+        params.append(kind)
+    if workspace_id is not None:
+        clauses.append("a.workspace_id = ?")
+        params.append(workspace_id)
+    if only_ready:
+        clauses.append("a.status = 'ready'")
+    where = " and ".join(clauses)
+
+    with db.connect() as conn:
+        total = conn.execute(
+            f"select count(*) from assets a join workspaces w on w.id = a.workspace_id where {where}",
+            tuple(params),
+        ).fetchone()[0]
+        rows = conn.execute(
+            "select a.* from assets a join workspaces w on w.id = a.workspace_id"
+            f" where {where} order by a.indexed_at desc, a.id limit ? offset ?",
+            (*params, limit, offset),
+        ).fetchall()
+    return [_row_to_card(row) for row in rows], total
+
+
+def assets_without_embeddings(db: Database, limit: int) -> list[AssetRecord]:
+    with db.connect() as conn:
+        rows = conn.execute(
+            "select * from assets where embedding_version is null order by indexed_at limit ?",
+            (limit,),
+        ).fetchall()
+    return [_row_to_record(row) for row in rows]
+
+
+def mark_embedded(db: Database, asset_id: str, version: str) -> None:
+    with db.connect() as conn:
+        conn.execute(
+            "update assets set embedding_version = ? where id = ?",
+            (version, asset_id),
+        )

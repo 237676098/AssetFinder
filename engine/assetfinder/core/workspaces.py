@@ -119,3 +119,11 @@ def delete_workspace(db: Database, workspace_id: str) -> None:
     get_workspace(db, workspace_id)
     with db.connect() as conn:
         conn.execute("delete from workspaces where id = ?", (workspace_id,))
+
+
+def touch_workspace_scan(db: Database, workspace_id: str, scanned_at: float) -> None:
+    with db.connect() as conn:
+        conn.execute(
+            "update workspaces set last_scan_at = ? where id = ?",
+            (scanned_at, workspace_id),
+        )

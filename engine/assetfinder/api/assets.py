@@ -1,0 +1,113 @@
+from pathlib import Path
+
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import FileResponse
+
+from ..core.assets_store import AssetNotFound, AssetRecord, get_asset
+from ..core.workspaces import get_workspace
+
+router = APIRouter()
+
+MIME_TYPES = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".apng": "image/apng",
+}
+
+
+def _serialize(asset: AssetRecord) -> dict:
+    return {
+        "id": asset.id,
+        "workspace_id": asset.workspace_id,
+        "kind": asset.kind,
+        "display_name": asset.display_name,
+        "primary_path": asset.primary_path,
+        "related_paths": list(asset.related_paths),
+        "status": asset.status,
+        "caption": asset.caption,
+        "meta": asset.meta,
+        "width": asset.width,
+        "height": asset.height,
+        "size_bytes": asset.size_bytes,
+        "mtime": asset.mtime,
+        "embedding_version": asset.embedding_version,
+        "indexed_at": asset.indexed_at,
+        "error": asset.error,
+        "thumb_url": f"/api/assets/{asset.id}/thumb" if asset.thumbnail_key else None,
+        "preview_url": (
+            f"/api/assets/{asset.id}/preview"
+            if asset.preview_key or asset.kind != "spine"
+            else None
+        ),
+    }
+
+
+def _not_found(asset_id: str) -> HTTPException:
+    return HTTPException(
+        status_code=404,
+        detail={"code": "asset_not_found", "message": f"资产不存在：{asset_id}"},
+    )
+
+
+def _forbidden() -> HTTPException:
+    return HTTPException(
+        status_code=403,
+        detail={"code": "path_outside_workspace", "message": "路径不在素材库范围内"},
+    )
+
+
+def _require_inside(path: Path, root: Path) -> Path:
+    resolved = path.resolve()
+    if not resolved.is_relative_to(root.resolve()):
+        raise _forbidden()
+    return resolved
+
+
+def _asset_or_404(request: Request, asset_id: str) -> AssetRecord:
+    try:
+        return get_asset(request.app.state.database, asset_id)
+    except AssetNotFound as exc:
+        raise _not_found(asset_id) from exc
+
+
+@router.get("/api/assets/{asset_id}")
+def get_asset_detail(asset_id: str, request: Request) -> dict:
+    return _serialize(_asset_or_404(request, asset_id))
+
+
+@router.get("/api/assets/{asset_id}/thumb")
+def get_asset_thumb(asset_id: str, request: Request) -> FileResponse:
+    asset = _asset_or_404(request, asset_id)
+    if not asset.thumbnail_key:
+        raise _not_found(asset_id)
+    root = request.app.state.settings.thumbnails_dir
+    path = _require_inside(root / asset.thumbnail_key, root)
+    if not path.is_file():
+        raise _not_found(asset_id)
+    return FileResponse(path, media_type="image/webp")
+
+
+@router.get("/api/assets/{asset_id}/preview")
+def get_asset_preview(asset_id: str, request: Request) -> FileResponse:
+    asset = _asset_or_404(request, asset_id)
+    settings = request.app.state.settings
+    database = request.app.state.database
+
+    if asset.kind == "spine":
+        if not asset.preview_key:
+            raise _not_found(asset_id)
+        root = settings.previews_dir
+        path = _require_inside(root / asset.preview_key, root)
+        media_type = "image/png"
+    else:
+        workspace = get_workspace(database, asset.workspace_id)
+        path = _require_inside(Path(asset.primary_path), Path(workspace.path))
+        media_type = MIME_TYPES.get(Path(asset.primary_path).suffix.lower(), "application/octet-stream")
+        if asset.kind == "apng":
+            media_type = "image/apng"
+
+    if not path.is_file():
+        raise _not_found(asset_id)
+    return FileResponse(path, media_type=media_type)

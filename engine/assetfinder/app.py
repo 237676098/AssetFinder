@@ -2,14 +2,26 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 
-from .api import session, workspaces
+from .api import assets, events, index, session, workspaces
 from .api.deps import get_token, is_authorized
 from .config import Settings
+from .core.db import Database
+from .core.events import EventBus
+from .indexing.pipeline import IndexPipeline
+from .indexing.runner import IndexRunner
 
 
 def create_app(settings: Settings) -> FastAPI:
     app = FastAPI(title="AssetFinder Engine", version=settings.version)
+    database = Database(settings.db_path)
+    database.initialize()
+    bus = EventBus()
+    pipeline = IndexPipeline(database, settings, bus.publish)
     app.state.settings = settings
+    app.state.database = database
+    app.state.bus = bus
+    app.state.pipeline = pipeline
+    app.state.runner = IndexRunner(pipeline)
 
     @app.middleware("http")
     async def token_guard(request: Request, call_next):
@@ -26,6 +38,9 @@ def create_app(settings: Settings) -> FastAPI:
 
     app.include_router(session.router)
     app.include_router(workspaces.router)
+    app.include_router(assets.router)
+    app.include_router(index.router)
+    app.include_router(events.router)
 
     app.add_middleware(
         CORSMiddleware,

@@ -1,18 +1,11 @@
 import hashlib
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Sequence
 
 import xxhash
 
+from ..core.models import FileStat
 from .scanner import DiscoveredAsset
-
-
-@dataclass(frozen=True)
-class FileStat:
-    path: str
-    size: int
-    mtime: float
 
 
 def file_stats(asset: DiscoveredAsset) -> list[FileStat]:
