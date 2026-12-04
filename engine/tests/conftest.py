@@ -5,6 +5,7 @@ from PIL import Image
 
 from assetfinder.config import load_settings
 from assetfinder.core.db import Database
+from assetfinder.core.lancedb_store import VectorStore
 
 
 @pytest.fixture
@@ -20,6 +21,37 @@ def db(settings):
     database = Database(settings.db_path)
     database.initialize()
     return database
+
+
+def basis(index: int, dim: int = 512) -> list[float]:
+    vector = [0.0] * dim
+    vector[index] = 1.0
+    return vector
+
+
+class FakeEmbedder:
+    ready = True
+
+    def __init__(self) -> None:
+        self.text_vectors: dict[str, list[float]] = {}
+        self.image_vector = basis(0)
+        self.default = basis(0)
+
+    def encode_text(self, text: str) -> list[float]:
+        return self.text_vectors.get(text, self.default)
+
+    def encode_image(self, image) -> list[float]:
+        return self.image_vector
+
+
+@pytest.fixture
+def fake_embedder():
+    return FakeEmbedder()
+
+
+@pytest.fixture
+def vector_store(settings):
+    return VectorStore(settings.lance_dir)
 
 
 @pytest.fixture

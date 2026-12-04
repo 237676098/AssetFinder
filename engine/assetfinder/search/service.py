@@ -1,0 +1,161 @@
+from dataclasses import dataclass, replace
+from typing import Sequence
+
+from ..core.assets_store import AssetCard, get_asset_card, list_asset_cards
+from ..core.db import Database
+from ..core.lancedb_store import VectorStore
+from .embedder import Embedder
+from .vector_math import combine_vectors
+
+KEYWORD_LIMIT = 30
+KEYWORD_SCORE = 0.3
+KEYWORD_BOOST = 0.1
+SEMANTIC_LIMIT = 200
+
+
+@dataclass(frozen=True)
+class SearchFilters:
+    kind: str = "all"
+    workspace_id: str | None = None
+    only_ready: bool = False
+
+
+@dataclass(frozen=True)
+class SearchRequest:
+    query: str | None
+    image_vector: list[float] | None
+    text_weight: float
+    filters: SearchFilters
+    limit: int = 100
+    offset: int = 0
+
+
+@dataclass(frozen=True)
+class SearchPage:
+    items: list[AssetCard]
+    total: int
+    offset: int
+    limit: int
+    semantic: bool
+
+
+def _enabled_workspace_ids(db: Database) -> set[str]:
+    with db.connect() as conn:
+        rows = conn.execute("select id from workspaces where enabled = 1").fetchall()
+    return {row["id"] for row in rows}
+
+
+def _q(value: str) -> str:
+    return value.replace("'", "''")
+
+
+def _filter_clauses(request: SearchRequest, alias: str = "a") -> list[str]:
+    clauses = []
+    if request.filters.kind != "all":
+        clauses.append(f"{alias}.kind = '{_q(request.filters.kind)}'")
+    if request.filters.workspace_id is not None:
+        clauses.append(f"{alias}.workspace_id = '{_q(request.filters.workspace_id)}'")
+    if request.filters.only_ready:
+        clauses.append(f"{alias}.status = 'ready'")
+    return clauses
+
+
+def _keyword_ids(db: Database, request: SearchRequest) -> list[str]:
+    query = (request.query or "").strip().lower()
+    if not query:
+        return []
+    escaped = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    like = f"%{escaped}%"
+    clauses = ["w.enabled = 1", *_filter_clauses(request)]
+    clauses.append(
+        "(lower(a.display_name) like ? escape '\\' or lower(a.caption) like ? escape '\\'"
+        " or lower(a.primary_path) like ? escape '\\')"
+    )
+    sql = (
+        "select a.id from assets a join workspaces w on w.id = a.workspace_id"
+        f" where {' and '.join(clauses)} limit {KEYWORD_LIMIT}"
+    )
+    with db.connect() as conn:
+        rows = conn.execute(sql, (like, like, like)).fetchall()
+    return [row["id"] for row in rows]
+
+
+def _query_vector(embedder: Embedder, request: SearchRequest) -> list[float] | None:
+    text_vector = None
+    if request.query:
+        text_vector = embedder.encode_text(request.query)
+    if request.image_vector is not None and text_vector is not None:
+        return combine_vectors(request.image_vector, text_vector, request.text_weight)
+    if request.image_vector is not None:
+        return combine_vectors(request.image_vector, [0.0] * len(request.image_vector), 0.0)
+    if text_vector is not None:
+        return combine_vectors(text_vector, [0.0] * len(text_vector), 0.0)
+    return None
+
+
+def search_assets(
+    db: Database,
+    vectors: VectorStore | None,
+    embedder: Embedder | None,
+    request: SearchRequest,
+) -> SearchPage:
+    limit = max(1, request.limit)
+    offset = max(0, request.offset)
+    enabled = _enabled_workspace_ids(db)
+    if request.filters.workspace_id is not None and request.filters.workspace_id not in enabled:
+        return SearchPage([], 0, offset, limit, False)
+
+    if not request.query and request.image_vector is None:
+        cards, total = list_asset_cards(
+            db,
+            kind=request.filters.kind,
+            workspace_id=request.filters.workspace_id,
+            only_ready=request.filters.only_ready,
+            offset=offset,
+            limit=limit,
+        )
+        return SearchPage(cards, total, offset, limit, False)
+
+    if vectors is None or embedder is None or not getattr(embedder, "ready", False):
+        return SearchPage([], 0, offset, limit, False)
+
+    vector = _query_vector(embedder, request)
+    if vector is None:
+        return SearchPage([], 0, offset, limit, False)
+
+    workspace_ids = (
+        {request.filters.workspace_id}
+        if request.filters.workspace_id is not None
+        else enabled
+    )
+    kinds = None if request.filters.kind == "all" else {request.filters.kind}
+    hits = vectors.search(
+        vector,
+        workspace_ids=workspace_ids,
+        kinds=kinds,
+        only_ready=request.filters.only_ready,
+        limit=max(SEMANTIC_LIMIT, offset + limit),
+    )
+
+    cards: dict[str, AssetCard] = {}
+    scores: dict[str, float] = {}
+    for hit in hits:
+        card = get_asset_card(db, hit.asset_id)
+        if card is None:
+            continue
+        cards[hit.asset_id] = card
+        scores[hit.asset_id] = min(1.0, max(0.0, hit.score))
+
+    for asset_id in _keyword_ids(db, request):
+        if asset_id in scores:
+            scores[asset_id] = min(1.0, max(scores[asset_id] + KEYWORD_BOOST, KEYWORD_SCORE))
+            continue
+        card = cards.get(asset_id) or get_asset_card(db, asset_id)
+        if card is not None:
+            cards[asset_id] = card
+            scores[asset_id] = KEYWORD_SCORE
+
+    items = [replace(card, score=scores[asset_id]) for asset_id, card in cards.items()]
+    items.sort(key=lambda card: (-(card.score or 0.0), card.display_name))
+    total = len(items)
+    return SearchPage(items[offset : offset + limit], total, offset, limit, True)

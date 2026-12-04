@@ -73,20 +73,24 @@ def _row_to_record(row) -> AssetRecord:
     )
 
 
-def _row_to_card(row) -> AssetCard:
+def _record_to_card(record: AssetRecord) -> AssetCard:
     return AssetCard(
-        id=row["id"],
-        workspace_id=row["workspace_id"],
-        kind=row["kind"],
-        display_name=row["display_name"],
-        primary_path=row["primary_path"],
-        status=row["status"],
-        thumbnail_key=row["thumbnail_key"],
-        width=row["width"],
-        height=row["height"],
-        meta=json.loads(row["meta"]),
-        caption=row["caption"],
+        id=record.id,
+        workspace_id=record.workspace_id,
+        kind=record.kind,
+        display_name=record.display_name,
+        primary_path=record.primary_path,
+        status=record.status,
+        thumbnail_key=record.thumbnail_key,
+        width=record.width,
+        height=record.height,
+        meta=record.meta,
+        caption=record.caption,
     )
+
+
+def _row_to_card(row) -> AssetCard:
+    return _record_to_card(_row_to_record(row))
 
 
 def save_asset(db: Database, record: AssetRecord, files: Sequence[FileStat]) -> None:
@@ -161,6 +165,16 @@ def list_assets_of_workspace(db: Database, workspace_id: str) -> list[AssetRecor
             (workspace_id,),
         ).fetchall()
     return [_row_to_record(row) for row in rows]
+
+
+def get_asset_card(db: Database, asset_id: str) -> AssetCard | None:
+    with db.connect() as conn:
+        row = conn.execute(
+            "select a.* from assets a join workspaces w on w.id = a.workspace_id"
+            " where a.id = ? and w.enabled = 1",
+            (asset_id,),
+        ).fetchone()
+    return _row_to_card(row) if row is not None else None
 
 
 def asset_files_of(db: Database, asset_id: str) -> list[FileStat]:

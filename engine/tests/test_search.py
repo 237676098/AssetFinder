@@ -1,0 +1,133 @@
+import pytest
+from fastapi.testclient import TestClient
+from PIL import Image
+
+from assetfinder.app import create_app
+from assetfinder.core.assets_store import list_asset_cards
+from assetfinder.core.lancedb_store import VectorRow
+from assetfinder.core.workspaces import add_workspace, update_workspace
+from assetfinder.indexing.pipeline import IndexPipeline
+from assetfinder.search.service import (
+    SearchFilters,
+    SearchRequest,
+    combine_vectors,
+    search_assets,
+)
+
+
+def _basis(index: int) -> list[float]:
+    vector = [0.0] * 512
+    vector[index] = 1.0
+    return vector
+
+
+def _seed_vectors(settings, db, store, tree):
+    pipeline = IndexPipeline(db, settings, lambda event_type, payload: None)
+    ws = add_workspace(db, str(tree))
+    pipeline.scan_workspace(ws.id)
+    cards, _ = list_asset_cards(
+        db, kind="all", workspace_id=ws.id, only_ready=False, offset=0, limit=100
+    )
+    ids = {card.display_name: card.id for card in cards}
+    store.upsert(
+        [
+            VectorRow(ids["a"], ws.id, "image", "ready", _basis(0)),
+            VectorRow(ids["b"], ws.id, "image", "ready", _basis(1)),
+            VectorRow(ids["anim"], ws.id, "apng", "ready", _basis(2)),
+            VectorRow(ids["hero"], ws.id, "spine", "ready", _basis(3)),
+        ]
+    )
+    return ws, ids
+
+
+def test_text_search_returns_semantic_order(settings, db, sample_tree, fake_embedder, vector_store):
+    _, ids = _seed_vectors(settings, db, vector_store, sample_tree)
+    fake_embedder.text_vectors["蓝色"] = _basis(1)
+    page = search_assets(
+        db,
+        vector_store,
+        fake_embedder,
+        SearchRequest("蓝色", None, 0.0, SearchFilters(), limit=10, offset=0),
+    )
+    assert page.semantic is True
+    assert page.items[0].id == ids["b"]
+
+
+def test_two_char_chinese_keyword_hits(settings, db, tmp_path, fake_embedder, vector_store):
+    tree = tmp_path / "keyword"
+    tree.mkdir()
+    Image.new("RGB", (16, 16), "green").save(tree / "木箱.png")
+    pipeline = IndexPipeline(db, settings, lambda event_type, payload: None)
+    ws = add_workspace(db, str(tree))
+    pipeline.scan_workspace(ws.id)
+    cards, _ = list_asset_cards(db, kind="all", workspace_id=ws.id, only_ready=False, offset=0, limit=10)
+    asset = cards[0]
+    vector_store.upsert([VectorRow(asset.id, ws.id, "image", "ready", _basis(0))])
+    fake_embedder.default = _basis(1)
+
+    page = search_assets(
+        db,
+        vector_store,
+        fake_embedder,
+        SearchRequest("木箱", None, 0.0, SearchFilters(), limit=10, offset=0),
+    )
+    hit = next(item for item in page.items if item.id == asset.id)
+    assert hit.score is not None and hit.score >= 0.3
+
+
+def test_browse_without_query_uses_sqlite_pagination(settings, db, sample_tree):
+    pipeline = IndexPipeline(db, settings, lambda event_type, payload: None)
+    ws = add_workspace(db, str(sample_tree))
+    pipeline.scan_workspace(ws.id)
+    page = search_assets(
+        db, None, None, SearchRequest(None, None, 0.0, SearchFilters(), limit=2, offset=0)
+    )
+    assert len(page.items) <= 2
+    assert page.total >= 4
+    assert page.semantic is False
+
+
+def test_filters_exclude_disabled_workspace(settings, db, sample_tree):
+    pipeline = IndexPipeline(db, settings, lambda event_type, payload: None)
+    ws = add_workspace(db, str(sample_tree))
+    pipeline.scan_workspace(ws.id)
+    update_workspace(db, ws.id, enabled=False)
+    page = search_assets(
+        db, None, None, SearchRequest(None, None, 0.0, SearchFilters(), limit=10, offset=0)
+    )
+    assert page.total == 0
+
+
+def test_combine_vectors_weights_and_norm():
+    assert combine_vectors([1.0, 0.0], [0.0, 1.0], text_weight=0.5) == pytest.approx(
+        [0.70710678, 0.70710678], abs=1e-6
+    )
+    assert combine_vectors([3.0, 4.0], [0.0, 1.0], text_weight=0.0) == pytest.approx(
+        [0.6, 0.8]
+    )
+
+
+def test_semantic_unavailable_without_embedder(settings, db, sample_tree):
+    page = search_assets(
+        db, None, None, SearchRequest("火焰", None, 0.0, SearchFilters(), limit=10, offset=0)
+    )
+    assert page.semantic is False
+    assert page.items == []
+
+
+def test_search_api_serializes_thumb_url(settings, db, sample_tree, fake_embedder, vector_store):
+    _seed_vectors(settings, db, vector_store, sample_tree)
+    fake_embedder.text_vectors["蓝色"] = _basis(1)
+    app = create_app(settings)
+    app.state.vectors = vector_store
+    app.state.embedder = fake_embedder
+    client = TestClient(app)
+    response = client.post(
+        "/api/search",
+        json={"query": "蓝色", "filters": {"kind": "all", "only_ready": False}},
+        headers={"X-AssetFinder-Token": settings.token},
+    )
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["semantic"] is True
+    assert payload["items"][0]["thumb_url"].endswith("/thumb")

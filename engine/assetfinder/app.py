@@ -2,7 +2,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 
-from .api import assets, events, index, session, workspaces
+from .api import assets, events, index, search, session, workspaces
 from .api.deps import get_token, is_authorized
 from .config import Settings
 from .core.db import Database
@@ -22,6 +22,8 @@ def create_app(settings: Settings) -> FastAPI:
     app.state.bus = bus
     app.state.pipeline = pipeline
     app.state.runner = IndexRunner(pipeline)
+    app.state.vectors = None
+    app.state.embedder = None
 
     @app.middleware("http")
     async def token_guard(request: Request, call_next):
@@ -41,6 +43,7 @@ def create_app(settings: Settings) -> FastAPI:
     app.include_router(assets.router)
     app.include_router(index.router)
     app.include_router(events.router)
+    app.include_router(search.router)
 
     app.add_middleware(
         CORSMiddleware,
