@@ -43,6 +43,9 @@ class FakeEmbedder:
     def encode_image(self, image) -> list[float]:
         return self.image_vector
 
+    def load(self) -> None:
+        pass
+
 
 @pytest.fixture
 def fake_embedder():

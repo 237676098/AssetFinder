@@ -33,6 +33,15 @@ def _bad(code: str, message: str) -> HTTPException:
     return HTTPException(status_code=400, detail={"code": code, "message": message})
 
 
+def _embedder(request: Request):
+    embedder = getattr(request.app.state, "embedder", None)
+    if embedder is None:
+        manager = getattr(request.app.state, "model_manager", None)
+        if manager is not None:
+            embedder = manager.embedder()
+    return embedder
+
+
 def card_json(card: AssetCard) -> dict:
     return {
         "id": card.id,
@@ -70,7 +79,7 @@ def search(body: SearchBody, request: Request) -> dict:
 
     limit = min(max(body.limit, 1), 200)
     offset = max(body.offset, 0)
-    embedder = getattr(request.app.state, "embedder", None)
+    embedder = _embedder(request)
 
     image_vector = None
     text_weight = 0.0
@@ -107,7 +116,7 @@ def search(body: SearchBody, request: Request) -> dict:
 
 @router.post("/api/search/image")
 async def upload_image(request: Request, file: UploadFile = File(...)) -> dict:
-    embedder = getattr(request.app.state, "embedder", None)
+    embedder = _embedder(request)
     if embedder is None or not getattr(embedder, "ready", False):
         raise HTTPException(
             status_code=409,

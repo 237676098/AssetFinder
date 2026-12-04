@@ -2,13 +2,16 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 
-from .api import assets, events, index, search, session, workspaces
+from .api import assets, events, index, models, search, session, workspaces
 from .api.deps import get_token, is_authorized
 from .config import Settings
 from .core.db import Database
 from .core.events import EventBus
 from .indexing.pipeline import IndexPipeline
 from .indexing.runner import IndexRunner
+from .models.manager import ModelManager
+from .models.manifest import load_manifest
+from .search.embedder import ClipEmbedder
 from .search.image_query import ImageQueryCache
 
 
@@ -18,6 +21,13 @@ def create_app(settings: Settings) -> FastAPI:
     database.initialize()
     bus = EventBus()
     pipeline = IndexPipeline(database, settings, bus.publish)
+    manager = ModelManager(
+        settings,
+        load_manifest(),
+        lambda path: ClipEmbedder(path),
+        bus.publish,
+    )
+    manager.attach_pipeline(pipeline)
     app.state.settings = settings
     app.state.database = database
     app.state.bus = bus
@@ -26,6 +36,7 @@ def create_app(settings: Settings) -> FastAPI:
     app.state.vectors = None
     app.state.embedder = None
     app.state.image_cache = ImageQueryCache(settings.tmp_dir)
+    app.state.model_manager = manager
 
     @app.middleware("http")
     async def token_guard(request: Request, call_next):
@@ -46,6 +57,7 @@ def create_app(settings: Settings) -> FastAPI:
     app.include_router(index.router)
     app.include_router(events.router)
     app.include_router(search.router)
+    app.include_router(models.router)
 
     app.add_middleware(
         CORSMiddleware,

@@ -12,13 +12,17 @@ from ..config import Settings
 from ..core.assets_store import (
     AssetRecord,
     asset_files_of,
+    assets_without_embeddings,
     delete_assets,
     list_assets_of_workspace,
+    mark_embedded,
     save_asset,
 )
 from ..core.db import Database
+from ..core.lancedb_store import VectorRow
 from ..core.models import FileStat
 from ..core.workspaces import Workspace, get_workspace, touch_workspace_scan
+from ..search.embedder import EMBEDDING_VERSION
 from .apng import read_apng_meta
 from .fingerprint import asset_id, file_stats, fingerprint_files
 from .scanner import DiscoveredAsset, discover_workspace
@@ -124,6 +128,50 @@ class IndexPipeline:
     def set_embedder(self, embedder) -> None:
         self._embedder = embedder
 
+    def _embed_asset(self, record: AssetRecord) -> bool:
+        if (
+            self._embedder is None
+            or self._vectors is None
+            or not getattr(self._embedder, "ready", False)
+            or not record.thumbnail_key
+        ):
+            return False
+        thumbnail = self._settings.thumbnails_dir / record.thumbnail_key
+        if not thumbnail.is_file():
+            return False
+        try:
+            with Image.open(thumbnail) as image:
+                vector = self._embedder.encode_image(image.convert("RGB"))
+            self._vectors.upsert(
+                [
+                    VectorRow(
+                        asset_id=record.id,
+                        workspace_id=record.workspace_id,
+                        kind=record.kind,
+                        status=record.status,
+                        vector=vector,
+                    )
+                ]
+            )
+            mark_embedded(self._db, record.id, EMBEDDING_VERSION)
+            return True
+        except Exception:
+            logger.exception("资产向量化失败：%s", record.primary_path)
+            return False
+
+    def backfill_embeddings(self) -> int:
+        if (
+            self._embedder is None
+            or self._vectors is None
+            or not getattr(self._embedder, "ready", False)
+        ):
+            return 0
+        embedded = 0
+        for record in assets_without_embeddings(self._db, 10000):
+            if self._embed_asset(record):
+                embedded += 1
+        return embedded
+
     def scan_workspace(self, workspace_id: str) -> ScanSummary:
         workspace = get_workspace(self._db, workspace_id)
         discovered = discover_workspace(Path(workspace.path), workspace.exclude_globs)
@@ -176,6 +224,7 @@ class IndexPipeline:
                             added += 1
                         else:
                             updated += 1
+                        self._embed_asset(record)
                     self._publish("asset_changed", {"asset_id": current_id})
 
                 if failure is not None:
