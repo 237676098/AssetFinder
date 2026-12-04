@@ -1,7 +1,12 @@
-from fastapi import APIRouter, HTTPException, Request
+import io
+
+from fastapi import APIRouter, File, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse
+from PIL import Image
 from pydantic import BaseModel, Field
 
 from ..core.assets_store import AssetCard
+from ..search.image_query import MAX_UPLOAD_BYTES
 from ..search.service import SearchFilters, SearchRequest, search_assets
 
 router = APIRouter()
@@ -45,10 +50,19 @@ def card_json(card: AssetCard) -> dict:
     }
 
 
+def _search_page(db, vectors, embedder, request: SearchRequest) -> dict:
+    page = search_assets(db, vectors, embedder, request)
+    return {
+        "items": [card_json(card) for card in page.items],
+        "total": page.total,
+        "offset": page.offset,
+        "limit": page.limit,
+        "semantic": page.semantic,
+    }
+
+
 @router.post("/api/search")
 def search(body: SearchBody, request: Request) -> dict:
-    if body.image_query_id:
-        raise _bad("image_query_not_supported", "以图搜图尚未就绪")
     if body.filters.kind not in VALID_KINDS:
         raise _bad("invalid_kind", f"不支持的素材类型：{body.filters.kind}")
     if body.weights not in {"image", "balanced"}:
@@ -56,14 +70,30 @@ def search(body: SearchBody, request: Request) -> dict:
 
     limit = min(max(body.limit, 1), 200)
     offset = max(body.offset, 0)
-    page = search_assets(
+    embedder = getattr(request.app.state, "embedder", None)
+
+    image_vector = None
+    text_weight = 0.0
+    if body.image_query_id:
+        cache = request.app.state.image_cache
+        image = cache.get(body.image_query_id)
+        if image is None:
+            raise _bad("image_query_unknown", "参考图不存在或已过期，请重新选择")
+        image_vector = cache.get_vector(body.image_query_id)
+        if image_vector is None:
+            if embedder is None or not getattr(embedder, "ready", False):
+                raise _bad("semantic_unavailable", "语义模型未就绪，无法处理参考图")
+            image_vector = embedder.encode_image(image)
+        text_weight = 0.5 if body.weights == "balanced" else 0.35
+
+    return _search_page(
         request.app.state.database,
         getattr(request.app.state, "vectors", None),
-        getattr(request.app.state, "embedder", None),
+        embedder,
         SearchRequest(
             query=(body.query or "").strip() or None,
-            image_vector=None,
-            text_weight=0.0,
+            image_vector=image_vector,
+            text_weight=text_weight,
             filters=SearchFilters(
                 kind=body.filters.kind,
                 workspace_id=body.filters.workspace_id,
@@ -73,10 +103,62 @@ def search(body: SearchBody, request: Request) -> dict:
             offset=offset,
         ),
     )
+
+
+@router.post("/api/search/image")
+async def upload_image(request: Request, file: UploadFile = File(...)) -> dict:
+    embedder = getattr(request.app.state, "embedder", None)
+    if embedder is None or not getattr(embedder, "ready", False):
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "semantic_unavailable", "message": "语义模型未就绪"},
+        )
+
+    data = bytearray()
+    while chunk := await file.read(64 * 1024):
+        data.extend(chunk)
+        if len(data) > MAX_UPLOAD_BYTES:
+            raise HTTPException(
+                status_code=413,
+                detail={"code": "image_too_large", "message": "参考图不能超过 20MB"},
+            )
+    if not data:
+        raise _bad("empty_image", "参考图为空")
+
+    try:
+        with Image.open(io.BytesIO(bytes(data))) as source:
+            source.load()
+            image = source.convert("RGB")
+    except Exception as exc:
+        raise _bad("invalid_image", "无法读取参考图") from exc
+
+    try:
+        vector = embedder.encode_image(image)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "semantic_unavailable", "message": f"参考图编码失败：{exc}"},
+        ) from exc
+
+    try:
+        query_id = request.app.state.image_cache.put(image, vector)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=413,
+            detail={"code": "image_too_large", "message": str(exc)},
+        ) from exc
     return {
-        "items": [card_json(card) for card in page.items],
-        "total": page.total,
-        "offset": page.offset,
-        "limit": page.limit,
-        "semantic": page.semantic,
+        "image_query_id": query_id,
+        "thumb_url": f"/api/search/image/{query_id}/thumb",
     }
+
+
+@router.get("/api/search/image/{query_id}/thumb")
+def image_query_thumb(query_id: str, request: Request) -> FileResponse:
+    path = request.app.state.image_cache.thumb_path(query_id)
+    if path is None:
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "image_query_unknown", "message": "参考图不存在或已过期"},
+        )
+    return FileResponse(path, media_type="image/webp")

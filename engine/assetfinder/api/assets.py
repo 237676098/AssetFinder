@@ -5,6 +5,8 @@ from fastapi.responses import FileResponse
 
 from ..core.assets_store import AssetNotFound, AssetRecord, get_asset
 from ..core.workspaces import get_workspace
+from ..search.service import SearchFilters, SearchRequest, search_assets
+from .search import card_json
 
 router = APIRouter()
 
@@ -87,6 +89,48 @@ def get_asset_thumb(asset_id: str, request: Request) -> FileResponse:
     if not path.is_file():
         raise _not_found(asset_id)
     return FileResponse(path, media_type="image/webp")
+
+
+@router.get("/api/assets/{asset_id}/similar")
+def get_similar_assets(
+    asset_id: str,
+    request: Request,
+    limit: int = 100,
+    offset: int = 0,
+) -> dict:
+    _asset_or_404(request, asset_id)
+    vectors = getattr(request.app.state, "vectors", None)
+    if vectors is None:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "semantic_unavailable", "message": "向量索引未就绪"},
+        )
+    vector = vectors.get_vector(asset_id)
+    if vector is None:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "no_vector", "message": "该资产尚无向量，无法搜索相似"},
+        )
+    page = search_assets(
+        request.app.state.database,
+        vectors,
+        getattr(request.app.state, "embedder", None),
+        SearchRequest(
+            query=None,
+            image_vector=vector,
+            text_weight=0.0,
+            filters=SearchFilters(),
+            limit=min(max(limit, 1), 200),
+            offset=max(offset, 0),
+        ),
+    )
+    return {
+        "items": [card_json(card) for card in page.items],
+        "total": page.total,
+        "offset": page.offset,
+        "limit": page.limit,
+        "semantic": page.semantic,
+    }
 
 
 @router.get("/api/assets/{asset_id}/preview")

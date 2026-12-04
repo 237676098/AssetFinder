@@ -9,6 +9,7 @@ from .core.db import Database
 from .core.events import EventBus
 from .indexing.pipeline import IndexPipeline
 from .indexing.runner import IndexRunner
+from .search.image_query import ImageQueryCache
 
 
 def create_app(settings: Settings) -> FastAPI:
@@ -24,6 +25,7 @@ def create_app(settings: Settings) -> FastAPI:
     app.state.runner = IndexRunner(pipeline)
     app.state.vectors = None
     app.state.embedder = None
+    app.state.image_cache = ImageQueryCache(settings.tmp_dir)
 
     @app.middleware("http")
     async def token_guard(request: Request, call_next):

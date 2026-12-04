@@ -116,7 +116,8 @@ def search_assets(
         )
         return SearchPage(cards, total, offset, limit, False)
 
-    if vectors is None or embedder is None or not getattr(embedder, "ready", False):
+    needs_text = bool(request.query)
+    if vectors is None or (needs_text and (embedder is None or not getattr(embedder, "ready", False))):
         return SearchPage([], 0, offset, limit, False)
 
     vector = _query_vector(embedder, request)
