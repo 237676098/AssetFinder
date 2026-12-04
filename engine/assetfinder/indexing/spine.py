@@ -60,8 +60,10 @@ def parse_spine_json(path: Path) -> SpineMeta:
         raise ValueError("不是 Spine 骨架 JSON")
     skeleton = data.get("skeleton")
     version = None
-    if isinstance(skeleton, dict) and skeleton.get("version") is not None:
-        version = str(skeleton["version"])
+    if isinstance(skeleton, dict):
+        raw_version = skeleton.get("version") or skeleton.get("spine")
+        if raw_version is not None:
+            version = str(raw_version)
     return SpineMeta(
         version=version,
         animations=_names(data.get("animations"), "animations"),

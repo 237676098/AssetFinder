@@ -78,17 +78,27 @@ def sample_tree(tmp_path):
         "  xy: 0, 0\n"
         "  size: 16, 16\n"
         "  orig: 16, 16\n"
-        "  offset: 0, 0\n",
+        "  offset: 0, 0\n  index: -1\n",
         encoding="utf-8",
     )
     Image.new("RGBA", (32, 32), (0, 128, 0, 255)).save(root / "hero.png")
     (root / "hero.json").write_text(
         json.dumps(
             {
-                "skeleton": {"version": "4.1.0"},
-                "animations": {"idle": {}, "run": {}},
-                "skins": [{"name": "default"}],
-                "slots": [{"name": "body"}],
+                "skeleton": {"spine": "3.8.99", "width": 32, "height": 32},
+                "bones": [{"name": "root"}],
+                "slots": [{"name": "body", "bone": "root", "attachment": "body"}],
+                "skins": [
+                    {
+                        "name": "default",
+                        "attachments": {
+                            "body": {
+                                "body": {"x": 0, "y": 0, "width": 16, "height": 16}
+                            }
+                        },
+                    }
+                ],
+                "animations": {"idle": {"duration": 1}}, 
             }
         ),
         encoding="utf-8",

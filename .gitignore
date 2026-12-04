@@ -29,3 +29,5 @@ Thumbs.db
 # Local secrets
 .env
 .env.*
+# Spine render service artifacts
+services/spine-render/test/tmp/

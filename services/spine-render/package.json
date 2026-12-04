@@ -1,0 +1,14 @@
+{
+  "name": "assetfinder-spine-render",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Offline Spine 3.8 skeleton renderer for AssetFinder indexing",
+  "scripts": {
+    "smoke": "node test/smoke.mjs",
+    "serve": "node server.mjs"
+  },
+  "dependencies": {
+    "@napi-rs/canvas": "^1.2.1"
+  }
+}

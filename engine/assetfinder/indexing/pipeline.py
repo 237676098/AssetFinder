@@ -27,6 +27,7 @@ from .apng import read_apng_meta
 from .fingerprint import asset_id, file_stats, fingerprint_files
 from .scanner import DiscoveredAsset, discover_workspace
 from .spine import SpineMeta, parse_atlas, parse_skel_version, parse_spine_json
+from ..spine_render import SpineRenderer, SpineRenderError
 from .thumbnails import (
     PreviewError,
     make_apng_thumbnail,
@@ -94,6 +95,7 @@ class IndexPipeline:
         self._publish = publish
         self._vectors = vectors
         self._embedder = embedder
+        self._spine_renderer = SpineRenderer(settings.spine_render_service)
         self._pause_gate = threading.Event()
         self._pause_gate.set()
         self._status_lock = threading.Lock()
@@ -311,67 +313,56 @@ class IndexPipeline:
                 "incomplete_reasons": [],
             }
             atlas_path = next(
-                (path for path in discovered.related_paths if path.name.lower().endswith((".atlas", ".atlas.txt"))),
+                (
+                    path
+                    for path in discovered.related_paths
+                    if path.name.lower().endswith((".atlas", ".atlas.txt"))
+                ),
                 None,
             )
-            atlas = None
             if atlas_path is None:
                 status = "incomplete"
                 meta["incomplete_reasons"].append("缺少 .atlas")
+            elif discovered.primary_path.suffix.lower() != ".json":
+                status = "incomplete"
+                meta["incomplete_reasons"].append(
+                    "Spine 二进制 .skel 暂不支持 3.8 Canvas 渲染"
+                )
             else:
                 try:
                     atlas = parse_atlas(atlas_path)
                 except (OSError, ValueError) as exc:
+                    atlas = None
                     status = "incomplete"
                     meta["incomplete_reasons"].append(f"无法解析 .atlas：{exc}")
 
-            if atlas is not None:
-                page_files = [
-                    atlas_path.parent / page.name
-                    for page in atlas.pages
-                    if (atlas_path.parent / page.name).is_file()
-                ]
-                if not atlas.regions or not page_files:
+                if atlas is not None and not atlas.regions:
                     status = "incomplete"
-                    meta["incomplete_reasons"].append("缺少可用图集贴图")
-                else:
-                    largest = max(atlas.regions, key=lambda region: region.width * region.height)
-                    width, height = largest.width, largest.height
+                    meta["incomplete_reasons"].append("图集无可用 region")
 
-            if status == "ready" and atlas is not None:
+            if status == "ready" and atlas_path is not None:
+                render_path = self._settings.renders_dir / f"{asset_id_}.png"
                 try:
-                    thumbnail = make_spine_thumbnail(atlas, atlas_path.parent)
-                    save_webp(thumbnail, thumb_path)
-                    thumbnail_key = thumb_path.name
-                    preview = make_spine_preview(atlas, atlas_path.parent)
-                    save_png(preview, preview_path)
-                    preview_key = preview_path.name
-                except PreviewError as exc:
-                    status = "error"
-                    error = str(exc)
-                    meta["incomplete_reasons"].append(str(exc))
-
-            if thumbnail_key is None:
-                preview_png = next(
-                    (
-                        path
-                        for path in discovered.related_paths
-                        if path.suffix.lower() == ".png"
-                    ),
-                    None,
-                )
-                if preview_png is not None:
-                    try:
-                        thumbnail = make_image_thumbnail(preview_png)
+                    render = self._spine_renderer.render(
+                        json_path=discovered.primary_path,
+                        atlas_path=atlas_path,
+                        out_path=render_path,
+                        size=512,
+                    )
+                    meta["render_path"] = str(render_path)
+                    meta["render_animation"] = render.get("animation")
+                    meta["render_animations"] = render.get("animations", [])
+                    with Image.open(render_path) as image:
+                        width, height = image.size
+                        thumbnail = make_image_thumbnail(render_path)
                         save_webp(thumbnail, thumb_path)
                         thumbnail_key = thumb_path.name
-                        if width is None or height is None:
-                            with Image.open(preview_png) as image:
-                                width, height = image.size
-                    except PreviewError as exc:
-                        if status == "ready":
-                            status = "error"
-                        error = error or str(exc)
+                        save_png(image, preview_path)
+                        preview_key = preview_path.name
+                except (SpineRenderError, OSError) as exc:
+                    status = "error"
+                    error = str(exc)
+                    meta["incomplete_reasons"].append(f"Spine 渲染失败：{exc}")
 
         if status == "ready" and thumbnail_key is None:
             status = "error"
@@ -459,3 +450,4 @@ class IndexPipeline:
     def _remove_artifacts(self, asset_id_: str) -> None:
         (self._settings.thumbnails_dir / f"{asset_id_}.webp").unlink(missing_ok=True)
         (self._settings.previews_dir / f"{asset_id_}.png").unlink(missing_ok=True)
+        (self._settings.renders_dir / f"{asset_id_}.png").unlink(missing_ok=True)

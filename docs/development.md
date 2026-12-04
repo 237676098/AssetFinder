@@ -12,6 +12,7 @@
 ```bash
 uv sync --project engine
 pnpm --dir desktop install
+npm --prefix services/spine-render install
 ```
 
 首次安装会下载 CPU 版 PyTorch（约 200MB）与 LanceDB 依赖。若 `cn-clip` 或 LanceDB 在目标平台安装失败，先停止并报告，不要自行替换模型/向量方案。
@@ -51,6 +52,7 @@ pnpm --dir desktop build
 
 ## 6. 已知限制
 
+- Spine 渲染服务只支持 Spine 3.8（真实素材库全部为 3.8）；4.x 需要后续版本路由。
 - Spine `.skel` 只读取版本前缀，不解析动画列表；`.json` 格式支持动画/皮肤/槽位名称。
 - Spine 详情展示图集裁剪拼图，不播放运行时动画。
 - 本期安装包配置只覆盖 Electron 壳；PyInstaller 侧车打包与签名在后续阶段完成。发版前必须把引擎打成独立可执行文件并通过 `ASSETFINDER_ENGINE_DIR` 指向它，否则安装包无法启动引擎。
