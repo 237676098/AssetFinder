@@ -70,7 +70,7 @@ export async function startEngine(): Promise<EngineHandle> {
     cwd: path.dirname(directory),
     env: {
       ...process.env,
-      ASSETFINDER_DATA_DIR: app.getPath("userData"),
+      ASSETFINDER_DATA_DIR: process.env.ASSETFINDER_DATA_DIR ?? app.getPath("userData"),
       ASSETFINDER_PORT: String(port),
       ASSETFINDER_TOKEN: token,
       PYTHONUNBUFFERED: "1",
