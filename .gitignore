@@ -1,0 +1,31 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+*.egg-info/
+.ruff_cache/
+
+# Node / Electron
+node_modules/
+desktop/out/
+desktop/dist/
+*.tsbuildinfo
+
+# Build / runtime data
+data/
+tmp/
+models/
+*.part
+logs/
+coverage/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# Local secrets
+.env
+.env.*

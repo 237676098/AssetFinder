@@ -1,0 +1,57 @@
+# 开发与运行
+
+## 1. 环境要求
+
+- Node >= 22、pnpm >= 10
+- Python >= 3.11、uv
+- Windows / macOS / Linux
+- 默认 CPU 推理；CUDA 为非必需可选增强
+
+## 2. 安装
+
+```bash
+uv sync --project engine
+pnpm --dir desktop install
+```
+
+首次安装会下载 CPU 版 PyTorch（约 200MB）与 LanceDB 依赖。若 `cn-clip` 或 LanceDB 在目标平台安装失败，先停止并报告，不要自行替换模型/向量方案。
+
+## 3. 启动
+
+```bash
+pnpm --dir desktop dev
+```
+
+Electron main 会自动拉起 Python 引擎，数据目录使用 Electron `userData`（Windows 通常为 `%APPDATA%/AssetFinder`）。只调试引擎时可以：
+
+```bash
+ASSETFINDER_DATA_DIR="$TEMP/assetfinder-dev" ASSETFINDER_TOKEN=dev ASSETFINDER_PORT=8765 \
+  uv run --project engine python -m assetfinder
+```
+
+## 4. 测试
+
+```bash
+uv run --project engine pytest engine/tests -v
+pnpm --dir desktop test
+pnpm --dir desktop typecheck
+pnpm --dir desktop build
+```
+
+## 5. 模型
+
+语义检索与以图搜图依赖 Chinese-CLIP ViT-B/16：
+
+- 模型文件：`<数据目录>/models/clip-cn-vit-b-16/clip_cn_vit-b-16.pt`
+- 大小约 753MB，SHA256 见 `engine/assetfinder/models/model_manifest.json`
+- 可在应用设置中下载/暂停/重试；也可手动放入上述路径，应用会校验哈希。
+- 未就绪时：扫描、缩略图、关键词浏览、详情预览均可用；语义搜索与以图搜图关闭。
+
+集成测试可用 `ASSETFINDER_TEST_MODEL=<模型路径>` 启用真实模型编码用例，默认跳过。
+
+## 6. 已知限制
+
+- Spine `.skel` 只读取版本前缀，不解析动画列表；`.json` 格式支持动画/皮肤/槽位名称。
+- Spine 详情展示图集裁剪拼图，不播放运行时动画。
+- 本期安装包配置只覆盖 Electron 壳；PyInstaller 侧车打包与签名在后续阶段完成。
+- 本期不做 VLM 自动描述；需求中的“放地上/贴墙上”等功能语义依赖 CLIP 零样本能力与关键词兜底。
