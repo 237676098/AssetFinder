@@ -10,6 +10,8 @@ import { SearchBar } from "../features/search/SearchBar";
 import { FilterBar } from "../features/search/FilterBar";
 import { ResultGrid } from "../features/search/ResultGrid";
 import { AssetDetailDrawer } from "../detail/AssetDetailDrawer";
+import { ModelBanner } from "../features/models/ModelBanner";
+import { useModelStatus } from "../features/models/useModelStatus";
 import { SettingsDrawer } from "../features/settings/SettingsDrawer";
 import { StatusBar } from "../features/status/StatusBar";
 import { WorkspacePanel } from "../features/workspaces/WorkspacePanel";
@@ -25,6 +27,8 @@ export function App() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
+  const models = useModelStatus();
+  const model = models[0];
 
   const debounced = useDebouncedValue(query, 250);
   const search = useSearch(
@@ -56,6 +60,16 @@ export function App() {
     }
     const data = await response.json();
     setImageQueryId(data.image_query_id);
+  };
+
+  const downloadModel = async () => {
+    if (!model) {
+      return;
+    }
+    await fetch(`${engine.baseUrl}/api/models/${model.id}/download`, {
+      method: "POST",
+      headers: { "X-AssetFinder-Token": engine.token },
+    });
   };
 
   return (
@@ -92,6 +106,9 @@ export function App() {
           </Space>
         </Layout.Sider>
         <Layout.Content style={{ padding: 16 }}>
+          {model ? (
+            <ModelBanner state={model.state} onDownload={() => void downloadModel()} />
+          ) : null}
           {search.error ? (
             <Alert type="error" message={search.error.message} />
           ) : (

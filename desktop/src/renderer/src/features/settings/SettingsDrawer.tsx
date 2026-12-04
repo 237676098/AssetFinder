@@ -1,8 +1,9 @@
-import { Drawer, Form, Switch, Typography } from "antd";
+import { Divider, Drawer, Form, Switch, Typography } from "antd";
 import { useEffect, useState } from "react";
 
 import type { Settings } from "../../../../shared/types";
 import { createApiClient } from "../../shared/apiClient";
+import { ModelPanel } from "../models/ModelPanel";
 
 interface Props {
   open: boolean;
@@ -45,9 +46,12 @@ export function SettingsDrawer({ open, onClose }: Props) {
           />
         </Form.Item>
         <Typography.Text type="secondary">
-          排除规则可在素材库目录中设置；模型下载与数据目录见开发文档。
+          排除规则可在素材库目录中设置。
         </Typography.Text>
       </Form>
+      <Divider />
+      <Typography.Title level={5}>语义模型</Typography.Title>
+      <ModelPanel />
     </Drawer>
   );
 }
