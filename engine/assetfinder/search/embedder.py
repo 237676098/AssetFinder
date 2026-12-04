@@ -1,5 +1,6 @@
 import os
 import threading
+from collections import OrderedDict
 from pathlib import Path
 from typing import Protocol
 
@@ -33,6 +34,7 @@ class ClipEmbedder:
         self._torch = None
         self._model = None
         self._preprocess = None
+        self._text_cache: OrderedDict[str, list[float]] = OrderedDict()
 
     @property
     def ready(self) -> bool:
@@ -80,12 +82,19 @@ class ClipEmbedder:
             return features.cpu().numpy()[0].tolist()
 
     def encode_text(self, text: str) -> list[float]:
-        torch, model, _ = self._require_model()
-        from cn_clip.clip import tokenize
-
         with self._infer_lock:
+            if text in self._text_cache:
+                self._text_cache.move_to_end(text)
+                return list(self._text_cache[text])
+            torch, model, _ = self._require_model()
+            from cn_clip.clip import tokenize
+
             tokens = tokenize([text]).to(self._device)
             with torch.no_grad():
                 features = model.encode_text(tokens)
             features = features / features.norm(dim=-1, keepdim=True)
-            return features.cpu().numpy()[0].tolist()
+            vector = features.cpu().numpy()[0].tolist()
+            self._text_cache[text] = vector
+            if len(self._text_cache) > 256:
+                self._text_cache.popitem(last=False)
+            return list(vector)

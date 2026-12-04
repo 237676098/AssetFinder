@@ -170,6 +170,7 @@ class IndexPipeline:
         for record in assets_without_embeddings(self._db, 10000):
             if self._embed_asset(record):
                 embedded += 1
+        self._vectors.optimize()
         return embedded
 
     def scan_workspace(self, workspace_id: str) -> ScanSummary:
@@ -239,6 +240,8 @@ class IndexPipeline:
                     self._remove_artifacts(deleted_id)
                 deleted = len(deleted_ids)
 
+            if self._vectors is not None:
+                self._vectors.optimize()
             touch_workspace_scan(self._db, workspace_id, time.time())
         finally:
             self._set_status(

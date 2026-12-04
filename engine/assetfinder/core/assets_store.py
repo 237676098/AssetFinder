@@ -168,13 +168,20 @@ def list_assets_of_workspace(db: Database, workspace_id: str) -> list[AssetRecor
 
 
 def get_asset_card(db: Database, asset_id: str) -> AssetCard | None:
+    return get_asset_cards(db, [asset_id]).get(asset_id)
+
+
+def get_asset_cards(db: Database, asset_ids: Sequence[str]) -> dict[str, AssetCard]:
+    if not asset_ids:
+        return {}
+    placeholders = ",".join("?" for _ in asset_ids)
     with db.connect() as conn:
-        row = conn.execute(
+        rows = conn.execute(
             "select a.* from assets a join workspaces w on w.id = a.workspace_id"
-            " where a.id = ? and w.enabled = 1",
-            (asset_id,),
-        ).fetchone()
-    return _row_to_card(row) if row is not None else None
+            f" where a.id in ({placeholders}) and w.enabled = 1",
+            tuple(asset_ids),
+        ).fetchall()
+    return {row["id"]: _row_to_card(row) for row in rows}
 
 
 def asset_files_of(db: Database, asset_id: str) -> list[FileStat]:

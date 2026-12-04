@@ -1,3 +1,4 @@
+import logging
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Collection, Sequence
@@ -6,6 +7,7 @@ import lancedb
 import pyarrow as pa
 
 TABLE_NAME = "assets"
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -120,6 +122,15 @@ class VectorStore:
             VectorHit(asset_id=str(row["asset_id"]), score=1.0 - float(row["_distance"]))
             for row in rows
         ]
+
+    def optimize(self) -> None:
+        table = self._open()
+        if table is None:
+            return
+        try:
+            table.optimize()
+        except Exception:
+            logger.exception("LanceDB optimize failed")
 
     def get_vector(self, asset_id: str) -> list[float] | None:
         table = self._open()

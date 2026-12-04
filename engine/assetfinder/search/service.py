@@ -1,7 +1,7 @@
 from dataclasses import dataclass, replace
 from typing import Sequence
 
-from ..core.assets_store import AssetCard, get_asset_card, list_asset_cards
+from ..core.assets_store import AssetCard, get_asset_cards, list_asset_cards
 from ..core.db import Database
 from ..core.lancedb_store import VectorStore
 from .embedder import Embedder
@@ -63,11 +63,8 @@ def _filter_clauses(request: SearchRequest, alias: str = "a") -> list[str]:
 def _keyword_page(
     db: Database, request: SearchRequest, offset: int, limit: int
 ) -> SearchPage:
-    cards = []
-    for asset_id in _keyword_ids(db, request, limit=200):
-        card = get_asset_card(db, asset_id)
-        if card is not None:
-            cards.append(replace(card, score=KEYWORD_SCORE))
+    by_id = get_asset_cards(db, _keyword_ids(db, request, limit=200))
+    cards = [replace(card, score=KEYWORD_SCORE) for card in by_id.values()]
     cards.sort(key=lambda card: card.display_name)
     return SearchPage(cards[offset : offset + limit], len(cards), offset, limit, False)
 
@@ -154,22 +151,23 @@ def search_assets(
         limit=max(SEMANTIC_LIMIT, offset + limit),
     )
 
-    cards: dict[str, AssetCard] = {}
-    scores: dict[str, float] = {}
-    for hit in hits:
-        card = get_asset_card(db, hit.asset_id)
-        if card is None:
-            continue
-        cards[hit.asset_id] = card
-        scores[hit.asset_id] = min(1.0, max(0.0, hit.score))
+    cards = get_asset_cards(db, [hit.asset_id for hit in hits])
+    scores: dict[str, float] = {
+        hit.asset_id: min(1.0, max(0.0, hit.score))
+        for hit in hits
+        if hit.asset_id in cards
+    }
+    cards = {asset_id: card for asset_id, card in cards.items() if asset_id in scores}
 
-    for asset_id in _keyword_ids(db, request):
+    keyword_ids = _keyword_ids(db, request)
+    missing = [asset_id for asset_id in keyword_ids if asset_id not in cards]
+    cards.update(get_asset_cards(db, missing))
+    for asset_id in keyword_ids:
+        if asset_id not in cards:
+            continue
         if asset_id in scores:
             scores[asset_id] = min(1.0, max(scores[asset_id] + KEYWORD_BOOST, KEYWORD_SCORE))
-            continue
-        card = cards.get(asset_id) or get_asset_card(db, asset_id)
-        if card is not None:
-            cards[asset_id] = card
+        else:
             scores[asset_id] = KEYWORD_SCORE
 
     items = [replace(card, score=scores[asset_id]) for asset_id, card in cards.items()]

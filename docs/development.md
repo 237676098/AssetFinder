@@ -66,3 +66,17 @@ pnpm --dir desktop dev
 在界面中添加生成的 `样例` 目录，依次验证：索引进度、关键词“木箱”、APNG 三格缩略图、Spine 动画名、详情预览与定位、以图搜图、删除目录不删源文件、重启增量扫描、断网检索。
 
 只有 Electron 壳的打包命令是 `pnpm --dir desktop build`；`electron-builder.yml` 已就绪，但在补齐引擎侧车打包前不要发布安装包。
+
+## 8. 真实素材库验收
+
+测试路径：`D:\work\zuoyebang\shizi-animation`（3509 张 PNG、869 个 atlas、870 个 Spine JSON、27 张 JPG）。
+
+2026-12-05 实测结果：
+
+- 结构索引：3528 个资产（2658 图片 + 870 Spine），2 个不完整，`.svn/` 隐藏目录被跳过。
+- 关键词检索：`成长岛`、`GXG`、`按钮`、`背景` 均命中。
+- 语义检索：3528 条向量全部生成；查询耗时约 47–132ms。
+- 以图搜图：查询耗时约 31–45ms。
+- 浏览首屏：约 19ms。
+
+性能修正：LanceDB 逐条 upsert 会产生大量小 fragment，索引结束后必须调用 `optimize()` 合并；检索结果改为单次批量水合 `get_asset_cards()`，避免每条结果打开一次 SQLite 连接。文本查询向量增加 256 条 LRU 缓存。
