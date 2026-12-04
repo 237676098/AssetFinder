@@ -1,9 +1,9 @@
 import { Empty, Spin } from "antd";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 
-import { AssetCardView } from "./AssetCardView";
 import type { AssetCard } from "../../../../shared/types";
+import { AssetCardView } from "./AssetCardView";
 
 interface Props {
   items: AssetCard[];
@@ -11,6 +11,16 @@ interface Props {
   hasNextPage: boolean;
   fetchNextPage: () => void;
   isLoading: boolean;
+}
+
+function useColumns(): number {
+  const [columns, setColumns] = useState(window.innerWidth >= 1280 ? 4 : 3);
+  useEffect(() => {
+    const onResize = () => setColumns(window.innerWidth >= 1280 ? 4 : 3);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+  return columns;
 }
 
 export function ResultGrid({
@@ -21,11 +31,13 @@ export function ResultGrid({
   isLoading,
 }: Props) {
   const parentRef = useRef<HTMLDivElement>(null);
+  const columns = useColumns();
+  const rows = Math.ceil(items.length / columns);
   const rowVirtualizer = useVirtualizer({
-    count: items.length,
+    count: rows,
     getScrollElement: () => parentRef.current,
-    estimateSize: () => 180,
-    overscan: 5,
+    estimateSize: () => 230,
+    overscan: 4,
   });
 
   useEffect(() => {
@@ -53,22 +65,31 @@ export function ResultGrid({
   }
 
   return (
-    <div ref={parentRef} style={{ height: "70vh", overflow: "auto" }}>
+    <div ref={parentRef} style={{ flex: 1, overflowY: "auto", overflowX: "hidden", minHeight: 0 }}>
       <div style={{ height: `${rowVirtualizer.getTotalSize()}px`, position: "relative" }}>
-        {rowVirtualizer.getVirtualItems().map((virtualRow) => (
-          <div
-            key={virtualRow.key}
-            style={{
-              position: "absolute",
-              top: 0,
-              left: 0,
-              width: "100%",
-              transform: `translateY(${virtualRow.start}px)`,
-            }}
-          >
-            <AssetCardView card={items[virtualRow.index]} onSelect={onSelect} />
-          </div>
-        ))}
+        {rowVirtualizer.getVirtualItems().map((virtualRow) => {
+          const start = virtualRow.index * columns;
+          return (
+            <div
+              key={virtualRow.key}
+              style={{
+                position: "absolute",
+                top: 0,
+                left: 0,
+                width: "100%",
+                transform: `translateY(${virtualRow.start}px)`,
+                display: "grid",
+                gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`,
+                gap: 12,
+                paddingBottom: 12,
+              }}
+            >
+              {items.slice(start, start + columns).map((card) => (
+                <AssetCardView key={card.id} card={card} onSelect={onSelect} />
+              ))}
+            </div>
+          );
+        })}
       </div>
     </div>
   );

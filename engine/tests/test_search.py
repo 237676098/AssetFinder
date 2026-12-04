@@ -131,3 +131,17 @@ def test_search_api_serializes_thumb_url(settings, db, sample_tree, fake_embedde
     payload = response.json()
     assert payload["semantic"] is True
     assert payload["items"][0]["thumb_url"].endswith("/thumb")
+
+def test_keyword_search_works_without_embedder(settings, db, tmp_path):
+    tree = tmp_path / "keyword_only"
+    tree.mkdir()
+    Image.new("RGB", (16, 16), "brown").save(tree / "木箱.png")
+    pipeline = IndexPipeline(db, settings, lambda event_type, payload: None)
+    ws = add_workspace(db, str(tree))
+    pipeline.scan_workspace(ws.id)
+
+    page = search_assets(
+        db, None, None, SearchRequest("木箱", None, 0.0, SearchFilters(), limit=10, offset=0)
+    )
+    assert page.semantic is False
+    assert page.items and "木箱" in page.items[0].display_name

@@ -27,7 +27,7 @@ export function AssetCardView({ card, onSelect }: Props) {
           <img
             src={thumbUrl}
             alt={card.display_name}
-            style={{ height: 160, objectFit: "cover" }}
+            style={{ width: "100%", height: 150, objectFit: "cover" }}
           />
         ) : undefined
       }

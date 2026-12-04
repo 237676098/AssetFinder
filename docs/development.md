@@ -53,5 +53,16 @@ pnpm --dir desktop build
 
 - Spine `.skel` 只读取版本前缀，不解析动画列表；`.json` 格式支持动画/皮肤/槽位名称。
 - Spine 详情展示图集裁剪拼图，不播放运行时动画。
-- 本期安装包配置只覆盖 Electron 壳；PyInstaller 侧车打包与签名在后续阶段完成。
+- 本期安装包配置只覆盖 Electron 壳；PyInstaller 侧车打包与签名在后续阶段完成。发版前必须把引擎打成独立可执行文件并通过 `ASSETFINDER_ENGINE_DIR` 指向它，否则安装包无法启动引擎。
 - 本期不做 VLM 自动描述；需求中的“放地上/贴墙上”等功能语义依赖 CLIP 零样本能力与关键词兜底。
+
+## 7. 本地验收
+
+```bash
+uv run --project engine python scripts/make_samples.py "$TEMP/assetfinder-samples"
+pnpm --dir desktop dev
+```
+
+在界面中添加生成的 `样例` 目录，依次验证：索引进度、关键词“木箱”、APNG 三格缩略图、Spine 动画名、详情预览与定位、以图搜图、删除目录不删源文件、重启增量扫描、断网检索。
+
+只有 Electron 壳的打包命令是 `pnpm --dir desktop build`；`electron-builder.yml` 已就绪，但在补齐引擎侧车打包前不要发布安装包。

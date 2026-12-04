@@ -60,7 +60,19 @@ def _filter_clauses(request: SearchRequest, alias: str = "a") -> list[str]:
     return clauses
 
 
-def _keyword_ids(db: Database, request: SearchRequest) -> list[str]:
+def _keyword_page(
+    db: Database, request: SearchRequest, offset: int, limit: int
+) -> SearchPage:
+    cards = []
+    for asset_id in _keyword_ids(db, request, limit=200):
+        card = get_asset_card(db, asset_id)
+        if card is not None:
+            cards.append(replace(card, score=KEYWORD_SCORE))
+    cards.sort(key=lambda card: card.display_name)
+    return SearchPage(cards[offset : offset + limit], len(cards), offset, limit, False)
+
+
+def _keyword_ids(db: Database, request: SearchRequest, limit: int = KEYWORD_LIMIT) -> list[str]:
     query = (request.query or "").strip().lower()
     if not query:
         return []
@@ -73,7 +85,7 @@ def _keyword_ids(db: Database, request: SearchRequest) -> list[str]:
     )
     sql = (
         "select a.id from assets a join workspaces w on w.id = a.workspace_id"
-        f" where {' and '.join(clauses)} limit {KEYWORD_LIMIT}"
+        f" where {' and '.join(clauses)} limit {limit}"
     )
     with db.connect() as conn:
         rows = conn.execute(sql, (like, like, like)).fetchall()
@@ -117,8 +129,12 @@ def search_assets(
         return SearchPage(cards, total, offset, limit, False)
 
     needs_text = bool(request.query)
-    if vectors is None or (needs_text and (embedder is None or not getattr(embedder, "ready", False))):
+    if vectors is None:
+        if needs_text:
+            return _keyword_page(db, request, offset, limit)
         return SearchPage([], 0, offset, limit, False)
+    if needs_text and (embedder is None or not getattr(embedder, "ready", False)):
+        return _keyword_page(db, request, offset, limit)
 
     vector = _query_vector(embedder, request)
     if vector is None:

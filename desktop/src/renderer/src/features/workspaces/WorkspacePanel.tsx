@@ -21,7 +21,11 @@ const client = createApiClient(
   window.assetfinder.engine.token,
 );
 
-export function WorkspacePanel() {
+interface Props {
+  refreshToken?: number;
+}
+
+export function WorkspacePanel({ refreshToken = 0 }: Props) {
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [stats, setStats] = useState<Record<string, WorkspaceStats>>({});
   const [editing, setEditing] = useState<Workspace | null>(null);
@@ -42,7 +46,7 @@ export function WorkspacePanel() {
 
   useEffect(() => {
     void refresh();
-  }, [refresh]);
+  }, [refresh, refreshToken]);
 
   const addWorkspace = async () => {
     const path = await window.assetfinder.pickFolder();

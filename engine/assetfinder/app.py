@@ -14,6 +14,7 @@ from .core.settings_store import get_bool
 from .core.workspaces import list_workspaces
 from .indexing.pipeline import IndexPipeline
 from .indexing.runner import IndexRunner
+from .core.lancedb_store import VectorStore
 from .indexing.watcher import WorkspaceWatcher
 from .models.manager import ModelManager
 from .models.manifest import load_manifest
@@ -48,7 +49,8 @@ def create_app(settings: Settings) -> FastAPI:
     database = Database(settings.db_path)
     database.initialize()
     bus = EventBus()
-    pipeline = IndexPipeline(database, settings, bus.publish)
+    vectors = VectorStore(settings.lance_dir)
+    pipeline = IndexPipeline(database, settings, bus.publish, vectors=vectors)
     manager = ModelManager(
         settings,
         load_manifest(),
@@ -61,7 +63,7 @@ def create_app(settings: Settings) -> FastAPI:
     app.state.bus = bus
     app.state.pipeline = pipeline
     app.state.runner = IndexRunner(pipeline)
-    app.state.vectors = None
+    app.state.vectors = vectors
     app.state.embedder = None
     app.state.image_cache = ImageQueryCache(settings.tmp_dir)
     app.state.model_manager = manager
