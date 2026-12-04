@@ -65,8 +65,20 @@ def _valid_spine_json(path: Path) -> bool:
         return False
 
 
+def _atlas_base(path: Path) -> str:
+    name = path.name
+    if name.lower().endswith(".atlas.txt"):
+        return name[: -len(".atlas.txt")]
+    return path.stem
+
+
+def _is_atlas(path: Path) -> bool:
+    name = path.name.lower()
+    return name.endswith(".atlas") or name.endswith(".atlas.txt")
+
+
 def _discover_spine(atlas_path: Path, files: set[Path]) -> tuple[DiscoveredAsset | None, set[Path]]:
-    base = atlas_path.stem
+    base = _atlas_base(atlas_path)
     json_path = atlas_path.parent / f"{base}.json"
     skel_path = atlas_path.parent / f"{base}.skel"
 
@@ -110,7 +122,7 @@ def discover_workspace(root: Path, exclude_globs: Sequence[str]) -> list[Discove
     assets: list[DiscoveredAsset] = []
     claimed: set[Path] = set()
     for path in files:
-        if path.suffix.lower() != ".atlas":
+        if not _is_atlas(path):
             continue
         asset, spine_files = _discover_spine(path, file_set)
         if asset is not None:

@@ -311,7 +311,7 @@ class IndexPipeline:
                 "incomplete_reasons": [],
             }
             atlas_path = next(
-                (path for path in discovered.related_paths if path.suffix.lower() == ".atlas"),
+                (path for path in discovered.related_paths if path.name.lower().endswith((".atlas", ".atlas.txt"))),
                 None,
             )
             atlas = None

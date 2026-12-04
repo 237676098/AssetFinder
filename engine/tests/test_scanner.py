@@ -102,3 +102,31 @@ def test_symlink_skipped(tmp_path):
     except OSError:
         pytest.skip("symlinks unavailable on this machine")
     assert discover_workspace(tmp_path, []) == discover_workspace(target, [])
+
+def test_atlas_txt_suffix(tmp_path):
+    (tmp_path / "xuexibaogao.atlas.txt").write_text(
+        "xuexibaogao.png\n"
+        "size: 32,32\n"
+        "format: RGBA8888\n"
+        "filter: Linear,Linear\n"
+        "repeat: none\n"
+        "btn\n"
+        "  rotate: false\n"
+        "  xy: 0, 0\n"
+        "  size: 16,16\n"
+        "  orig: 16,16\n"
+        "  offset: 0,0\n",
+        encoding="utf-8",
+    )
+    Image.new("RGBA", (32, 32)).save(tmp_path / "xuexibaogao.png")
+    (tmp_path / "xuexibaogao.json").write_text(
+        json.dumps({"skeleton": {"version": "3.8.99"}, "animations": {}, "skins": [], "slots": []}),
+        encoding="utf-8",
+    )
+    assets = discover_workspace(tmp_path, [])
+    assert [asset.kind for asset in assets] == ["spine"]
+    assert assets[0].primary_path.name == "xuexibaogao.json"
+    assert {path.name for path in assets[0].related_paths} >= {
+        "xuexibaogao.atlas.txt",
+        "xuexibaogao.png",
+    }
