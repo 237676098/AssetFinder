@@ -1,0 +1,116 @@
+from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel
+
+from ..core.db import Database
+from ..core.workspaces import (
+    Workspace,
+    WorkspaceError,
+    WorkspaceNotFound,
+    add_workspace,
+    delete_workspace,
+    get_workspace,
+    list_workspaces,
+    update_workspace,
+)
+
+router = APIRouter()
+
+
+class AddWorkspaceBody(BaseModel):
+    path: str
+    name: str | None = None
+
+
+class UpdateWorkspaceBody(BaseModel):
+    enabled: bool | None = None
+    exclude_globs: list[str] | None = None
+
+
+def _database(request: Request) -> Database:
+    return Database(request.app.state.settings.db_path)
+
+
+def _serialize(workspace: Workspace) -> dict:
+    return {
+        "id": workspace.id,
+        "path": workspace.path,
+        "name": workspace.name,
+        "enabled": workspace.enabled,
+        "exclude_globs": workspace.exclude_globs,
+        "created_at": workspace.created_at,
+        "last_scan_at": workspace.last_scan_at,
+    }
+
+
+def _bad_request(exc: Exception) -> HTTPException:
+    return HTTPException(
+        status_code=400,
+        detail={"code": "workspace_error", "message": str(exc)},
+    )
+
+
+def _not_found(workspace_id: str) -> HTTPException:
+    return HTTPException(
+        status_code=404,
+        detail={"code": "workspace_not_found", "message": f"素材库不存在：{workspace_id}"},
+    )
+
+
+@router.get("/api/workspaces")
+def get_workspaces(request: Request) -> list[dict]:
+    return [_serialize(workspace) for workspace in list_workspaces(_database(request))]
+
+
+@router.post("/api/workspaces")
+def create_workspace(body: AddWorkspaceBody, request: Request) -> dict:
+    try:
+        workspace = add_workspace(_database(request), body.path, body.name)
+    except WorkspaceError as exc:
+        raise _bad_request(exc) from exc
+    return _serialize(workspace)
+
+
+@router.patch("/api/workspaces/{workspace_id}")
+def patch_workspace(workspace_id: str, body: UpdateWorkspaceBody, request: Request) -> dict:
+    if body.enabled is None and body.exclude_globs is None:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "empty_update", "message": "没有可更新的字段"},
+        )
+    try:
+        workspace = update_workspace(
+            _database(request),
+            workspace_id,
+            enabled=body.enabled,
+            exclude_globs=body.exclude_globs,
+        )
+    except WorkspaceNotFound as exc:
+        raise _not_found(workspace_id) from exc
+    except WorkspaceError as exc:
+        raise _bad_request(exc) from exc
+    return _serialize(workspace)
+
+
+@router.delete("/api/workspaces/{workspace_id}")
+def remove_workspace(workspace_id: str, request: Request) -> dict:
+    try:
+        delete_workspace(_database(request), workspace_id)
+    except WorkspaceNotFound as exc:
+        raise _not_found(workspace_id) from exc
+    return {"deleted": workspace_id}
+
+
+@router.get("/api/workspaces/{workspace_id}/stats")
+def workspace_stats(workspace_id: str, request: Request) -> dict:
+    try:
+        get_workspace(_database(request), workspace_id)
+    except WorkspaceNotFound as exc:
+        raise _not_found(workspace_id) from exc
+    with _database(request).connect() as conn:
+        row = conn.execute(
+            "select count(*) as total,"
+            " coalesce(sum(case when status != 'ready' then 1 else 0 end), 0) as incomplete"
+            " from assets where workspace_id = ?",
+            (workspace_id,),
+        ).fetchone()
+    return {"asset_count": row["total"], "incomplete_count": row["incomplete"]}

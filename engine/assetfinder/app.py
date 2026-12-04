@@ -2,7 +2,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 
-from .api import session
+from .api import session, workspaces
 from .api.deps import get_token, is_authorized
 from .config import Settings
 
@@ -25,6 +25,7 @@ def create_app(settings: Settings) -> FastAPI:
         return await call_next(request)
 
     app.include_router(session.router)
+    app.include_router(workspaces.router)
 
     app.add_middleware(
         CORSMiddleware,
