@@ -1,89 +1,116 @@
 import { SettingOutlined } from "@ant-design/icons";
-import { useQuery } from "@tanstack/react-query";
-import { Alert, Button, Layout, Space, Tag, Typography } from "antd";
-import { useState } from "react";
+import { Alert, Button, Layout, Space, Tag, Typography, message } from "antd";
+import { useEffect, useState } from "react";
 
 import { buildApiUrl } from "../../../shared/api";
-import type { SessionInfo } from "../../../shared/types";
+import { useDebouncedValue } from "../shared/useDebouncedValue";
+import { useSearch } from "../features/search/useSearch";
+import type { SearchKind } from "../shared/searchParams";
+import { SearchBar } from "../features/search/SearchBar";
+import { FilterBar } from "../features/search/FilterBar";
+import { ResultGrid } from "../features/search/ResultGrid";
+import { AssetDetailDrawer } from "../detail/AssetDetailDrawer";
 import { SettingsDrawer } from "../features/settings/SettingsDrawer";
 import { StatusBar } from "../features/status/StatusBar";
 import { WorkspacePanel } from "../features/workspaces/WorkspacePanel";
-
-const MODEL_LABELS: Record<string, string> = {
-  missing: "未下载",
-  downloading: "下载中",
-  paused: "已暂停",
-  verifying: "校验中",
-  loading: "加载中",
-  ready: "已就绪",
-  error: "异常",
-};
+import type { Workspace } from "../../../shared/types";
 
 export function App() {
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const engine = window.assetfinder.engine;
-  const session = useQuery<SessionInfo>({
-    queryKey: ["session"],
-    queryFn: async () => {
-      const response = await fetch(
-        buildApiUrl(engine.baseUrl, "/api/session", engine.token),
-      );
-      if (!response.ok) {
-        throw new Error(`引擎响应 ${response.status}`);
-      }
-      return response.json();
-    },
-  });
+  const [query, setQuery] = useState("");
+  const [kind, setKind] = useState<SearchKind>("all");
+  const [workspaceId, setWorkspaceId] = useState<string | null>(null);
+  const [onlyReady, setOnlyReady] = useState(false);
+  const [imageQueryId, setImageQueryId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
+
+  const debounced = useDebouncedValue(query, 250);
+  const search = useSearch(
+    { query: debounced, imageQueryId, weights: "image", kind, workspaceId, onlyReady },
+    null,
+  );
+
+  useEffect(() => {
+    void fetch(buildApiUrl(engine.baseUrl, "/api/workspaces", engine.token))
+      .then((response) => response.json())
+      .then(setWorkspaces);
+  }, []);
+
+  const onPickImage = async () => {
+    const file = await window.assetfinder.pickImage();
+    if (!file) {
+      return;
+    }
+    const form = new FormData();
+    form.append("file", new File([file.data], file.name));
+    const response = await fetch(buildApiUrl(engine.baseUrl, "/api/search/image", engine.token), {
+      method: "POST",
+      body: form,
+      headers: { "X-AssetFinder-Token": engine.token },
+    });
+    if (!response.ok) {
+      message.error("以图搜图失败");
+      return;
+    }
+    const data = await response.json();
+    setImageQueryId(data.image_query_id);
+  };
 
   return (
     <Layout style={{ height: "100%" }}>
-      <Layout.Header
-        style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}
-      >
-        <Space size={16}>
-          <Typography.Title level={4} style={{ margin: 0 }}>
-            AssetFinder
-          </Typography.Title>
-          <Typography.Text type="secondary">本地多模态素材检索</Typography.Text>
-        </Space>
-        <Space>
-          {session.data ? (
-            <Tag color={session.data.model.status === "ready" ? "green" : "orange"}>
-              模型：{MODEL_LABELS[session.data.model.status] ?? session.data.model.status}
-            </Tag>
-          ) : null}
-          <Button icon={<SettingOutlined />} onClick={() => setSettingsOpen(true)}>
-            设置
-          </Button>
-        </Space>
+      <Layout.Header style={{ display: "flex", alignItems: "center", gap: 16 }}>
+        <Typography.Title level={4} style={{ margin: 0, color: "#fff" }}>
+          AssetFinder
+        </Typography.Title>
+        <div style={{ flex: 1 }}>
+          <SearchBar
+            value={query}
+            onChange={setQuery}
+            onSubmit={setQuery}
+            onPickImage={onPickImage}
+            semantic={search.semantic}
+            total={search.total}
+          />
+        </div>
+        <Button icon={<SettingOutlined />} onClick={() => setSettingsOpen(true)} />
       </Layout.Header>
       <Layout>
-        <Layout.Sider width={240} theme="light" style={{ padding: 16 }}>
-          <WorkspacePanel />
-        </Layout.Sider>
-        <Layout.Content style={{ padding: 24 }}>
-          {session.isPending ? (
-            <Typography.Text type="secondary">正在连接本地引擎…</Typography.Text>
-          ) : session.isError ? (
-            <Alert
-              type="error"
-              showIcon
-              message="无法连接本地引擎"
-              description={session.error.message}
+        <Layout.Sider width={280} theme="light" style={{ padding: 12 }}>
+          <Space direction="vertical" size={16} style={{ width: "100%" }}>
+            <FilterBar
+              kind={kind}
+              onKindChange={setKind}
+              workspaceId={workspaceId}
+              onWorkspaceChange={setWorkspaceId}
+              onlyReady={onlyReady}
+              onOnlyReadyChange={setOnlyReady}
+              workspaces={workspaces}
             />
+            <WorkspacePanel />
+          </Space>
+        </Layout.Sider>
+        <Layout.Content style={{ padding: 16 }}>
+          {search.error ? (
+            <Alert type="error" message={search.error.message} />
           ) : (
-            <Space direction="vertical" size={12}>
-              <Typography.Title level={5} style={{ margin: 0 }}>
-                素材库
-              </Typography.Title>
-              <Typography.Text type="secondary">
-                在左侧添加或启用目录，随后在此浏览与检索素材。
-              </Typography.Text>
-            </Space>
+            <ResultGrid
+              items={search.items}
+              onSelect={setSelectedId}
+              hasNextPage={search.hasNextPage}
+              fetchNextPage={search.fetchNextPage}
+              isLoading={search.isLoading}
+            />
           )}
         </Layout.Content>
       </Layout>
       <StatusBar />
+      <AssetDetailDrawer
+        assetId={selectedId}
+        onClose={() => setSelectedId(null)}
+        onSimilar={(detail) => setImageQueryId(detail.id)}
+      />
       <SettingsDrawer open={settingsOpen} onClose={() => setSettingsOpen(false)} />
     </Layout>
   );
