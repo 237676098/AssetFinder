@@ -1,0 +1,141 @@
+import fnmatch
+import os
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Literal, Sequence
+
+from .apng import is_apng
+from .spine import parse_atlas, parse_spine_json
+
+AssetKind = Literal["image", "apng", "spine"]
+
+IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp"}
+SKIP_DIR_NAMES = {"node_modules", "__pycache__"}
+
+
+@dataclass(frozen=True)
+class DiscoveredAsset:
+    kind: AssetKind
+    primary_path: Path
+    related_paths: tuple[Path, ...]
+    display_name: str
+
+
+def _excluded(path: Path, root: Path, patterns: Sequence[str]) -> bool:
+    relative = path.relative_to(root).as_posix()
+    for pattern in patterns:
+        if fnmatch.fnmatch(relative, pattern) or fnmatch.fnmatch(path.name, pattern):
+            return True
+        if path.is_dir() and fnmatch.fnmatch(relative + "/", pattern):
+            return True
+    return False
+
+
+def _walk_files(root: Path, exclude_globs: Sequence[str]) -> list[Path]:
+    files: list[Path] = []
+    stack = [root]
+    while stack:
+        directory = stack.pop()
+        try:
+            entries = list(os.scandir(directory))
+        except OSError:
+            continue
+        for entry in entries:
+            path = Path(entry.path)
+            if entry.is_symlink():
+                continue
+            if entry.is_dir(follow_symlinks=False):
+                if path.name.startswith(".") or path.name in SKIP_DIR_NAMES:
+                    continue
+                if _excluded(path, root, exclude_globs):
+                    continue
+                stack.append(path)
+            elif entry.is_file(follow_symlinks=False):
+                if path.name.startswith(".") or _excluded(path, root, exclude_globs):
+                    continue
+                files.append(path)
+    return sorted(files)
+
+
+def _valid_spine_json(path: Path) -> bool:
+    try:
+        parse_spine_json(path)
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def _discover_spine(atlas_path: Path, files: set[Path]) -> tuple[DiscoveredAsset | None, set[Path]]:
+    base = atlas_path.stem
+    json_path = atlas_path.parent / f"{base}.json"
+    skel_path = atlas_path.parent / f"{base}.skel"
+
+    json_ok = json_path in files and _valid_spine_json(json_path)
+    skel_ok = skel_path in files
+    if not json_ok and not skel_ok:
+        return None, set()
+
+    primary = json_path if json_ok else skel_path
+    try:
+        atlas = parse_atlas(atlas_path)
+    except (OSError, ValueError):
+        atlas = None
+
+    related = {atlas_path}
+    if json_ok:
+        related.add(json_path)
+    if skel_ok:
+        related.add(skel_path)
+    if atlas is not None:
+        for page in atlas.pages:
+            page_path = (atlas_path.parent / page.name).resolve()
+            if page_path in files:
+                related.add(page_path)
+
+    asset = DiscoveredAsset(
+        kind="spine",
+        primary_path=primary,
+        related_paths=tuple(sorted(related, key=lambda path: path.as_posix())),
+        display_name=primary.stem,
+    )
+    claimed = {path.resolve() for path in related}
+    return asset, claimed
+
+
+def discover_workspace(root: Path, exclude_globs: Sequence[str]) -> list[DiscoveredAsset]:
+    root = Path(root).resolve()
+    files = _walk_files(root, exclude_globs)
+    file_set = set(files)
+
+    assets: list[DiscoveredAsset] = []
+    claimed: set[Path] = set()
+    for path in files:
+        if path.suffix.lower() != ".atlas":
+            continue
+        asset, spine_files = _discover_spine(path, file_set)
+        if asset is not None:
+            assets.append(asset)
+            claimed |= spine_files
+
+    for path in files:
+        if path.resolve() in claimed:
+            continue
+        suffix = path.suffix.lower()
+        if suffix == ".apng":
+            kind: AssetKind = "apng"
+        elif suffix == ".png":
+            kind = "apng" if is_apng(path) else "image"
+        elif suffix in IMAGE_SUFFIXES:
+            kind = "image"
+        else:
+            continue
+        assets.append(
+            DiscoveredAsset(
+                kind=kind,
+                primary_path=path,
+                related_paths=(),
+                display_name=path.stem,
+            )
+        )
+
+    return sorted(assets, key=lambda asset: asset.primary_path.as_posix())
