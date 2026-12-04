@@ -1,0 +1,11 @@
+{
+  "name": "assetfinder",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": {
+    "dev": "pnpm --dir desktop dev",
+    "build": "pnpm --dir desktop build",
+    "test": "pnpm --dir desktop test",
+    "typecheck": "pnpm --dir desktop typecheck"
+  }
+}
