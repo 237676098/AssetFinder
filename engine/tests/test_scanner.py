@@ -130,3 +130,13 @@ def test_atlas_txt_suffix(tmp_path):
         "xuexibaogao.atlas.txt",
         "xuexibaogao.png",
     }
+
+
+def test_cocos_metadata_files_are_ignored(tmp_path):
+    Image.new("RGB", (4, 4)).save(tmp_path / "keep.png")
+    (tmp_path / "keep.png.meta").write_text("{}", encoding="utf-8")
+    (tmp_path / "effect.prefab").write_text("{}", encoding="utf-8")
+    (tmp_path / "clip.anim").write_text("{}", encoding="utf-8")
+    (tmp_path / "clip.mp4").write_bytes(b"not indexed")
+    assets = discover_workspace(tmp_path, [])
+    assert [asset.display_name for asset in assets] == ["keep"]

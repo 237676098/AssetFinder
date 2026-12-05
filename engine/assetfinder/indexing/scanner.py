@@ -11,6 +11,19 @@ AssetKind = Literal["image", "apng", "spine"]
 
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp"}
 SKIP_DIR_NAMES = {"node_modules", "__pycache__"}
+# Cocos/editor sidecar and non-asset files are never indexed.
+SKIP_FILE_SUFFIXES = {
+    ".meta",
+    ".prefab",
+    ".anim",
+    ".mp4",
+    ".mov",
+    ".mp3",
+    ".zip",
+    ".psd",
+    ".db",
+    ".db-journal",
+}
 
 
 @dataclass(frozen=True)
@@ -52,6 +65,8 @@ def _walk_files(root: Path, exclude_globs: Sequence[str]) -> list[Path]:
                 stack.append(path)
             elif entry.is_file(follow_symlinks=False):
                 if path.name.startswith(".") or _excluded(path, root, exclude_globs):
+                    continue
+                if path.suffix.lower() in SKIP_FILE_SUFFIXES:
                     continue
                 files.append(path)
     return sorted(files)
