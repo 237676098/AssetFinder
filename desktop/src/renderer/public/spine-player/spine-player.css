@@ -1,0 +1,17 @@
+.spine-player {
+  position: relative;
+  width: 480px;
+  height: 360px;
+  max-width: 100%;
+}
+
+.spine-player-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.spine-player-controls,
+.spine-player-error {
+  display: none;
+}

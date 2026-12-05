@@ -4,7 +4,16 @@ from fastapi import HTTPException, Request
 
 
 def get_token(request: Request) -> str | None:
-    return request.headers.get("X-AssetFinder-Token") or request.query_params.get("token")
+    header = request.headers.get("X-AssetFinder-Token")
+    if header:
+        return header
+    query = request.query_params.get("token")
+    if query:
+        return query
+    parts = request.url.path.split("/")
+    if len(parts) > 6 and parts[1] == "api" and parts[2] == "assets" and parts[4] == "spine":
+        return parts[5]
+    return None
 
 
 def is_authorized(expected: str, provided: str | None) -> bool:

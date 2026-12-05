@@ -91,6 +91,53 @@ def get_asset_thumb(asset_id: str, request: Request) -> FileResponse:
     return FileResponse(path, media_type="image/webp")
 
 
+def _mime_type(path: Path) -> str:
+    name = path.name.lower()
+    if name.endswith(".atlas") or name.endswith(".atlas.txt"):
+        return "text/plain"
+    if path.suffix.lower() == ".json":
+        return "application/json"
+    return MIME_TYPES.get(path.suffix.lower(), "application/octet-stream")
+
+
+def _atlas_of(asset: AssetRecord) -> Path | None:
+    for path in (asset.primary_path, *asset.related_paths):
+        name = Path(path).name.lower()
+        if name.endswith(".atlas") or name.endswith(".atlas.txt"):
+            return Path(path)
+    return None
+
+
+@router.get("/api/assets/{asset_id}/spine/{token}/skeleton")
+def spine_skeleton(asset_id: str, token: str, request: Request) -> FileResponse:
+    asset = _asset_or_404(request, asset_id)
+    path = Path(asset.primary_path)
+    if not path.is_file():
+        raise _not_found(asset_id)
+    return FileResponse(path, media_type=_mime_type(path))
+
+
+@router.get("/api/assets/{asset_id}/spine/{token}/atlas")
+def spine_atlas(asset_id: str, token: str, request: Request) -> FileResponse:
+    asset = _asset_or_404(request, asset_id)
+    atlas = _atlas_of(asset)
+    if atlas is None or not atlas.is_file():
+        raise _not_found(asset_id)
+    return FileResponse(atlas, media_type="text/plain")
+
+
+@router.get("/api/assets/{asset_id}/spine/{token}/{file_path:path}")
+def spine_file(
+    asset_id: str, token: str, file_path: str, request: Request
+) -> FileResponse:
+    asset = _asset_or_404(request, asset_id)
+    base = Path(asset.primary_path).parent.resolve()
+    target = (base / file_path).resolve()
+    if not target.is_relative_to(base) or not target.is_file():
+        raise _not_found(asset_id)
+    return FileResponse(target, media_type=_mime_type(target))
+
+
 @router.get("/api/assets/{asset_id}/similar")
 def get_similar_assets(
     asset_id: str,

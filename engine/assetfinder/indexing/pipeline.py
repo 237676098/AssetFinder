@@ -21,6 +21,7 @@ from ..core.assets_store import (
 from ..core.db import Database
 from ..core.lancedb_store import VectorRow
 from ..core.models import FileStat
+from ..core.settings_store import get_str, set_str
 from ..core.workspaces import Workspace, get_workspace, touch_workspace_scan
 from ..search.embedder import EMBEDDING_VERSION
 from .apng import read_apng_meta
@@ -39,6 +40,8 @@ from .thumbnails import (
 )
 
 logger = logging.getLogger(__name__)
+
+INDEX_VERSION = "2026-12-05-spine-render-1"
 
 KIND_LABELS = {"image": "静态图片", "apng": "动态图", "spine": "Spine 动画"}
 
@@ -184,6 +187,7 @@ class IndexPipeline:
             for asset_id_ in existing
         }
 
+        needs_reindex = get_str(self._db, "index_version") != INDEX_VERSION
         total = len(discovered)
         done = 0
         added = updated = deleted = failed = 0
@@ -203,7 +207,14 @@ class IndexPipeline:
                     logger.exception("无法读取文件信息：%s", discovered_asset.primary_path)
                     stats = []
 
-                if current is not None and _files_match(existing_files[current_id], stats):
+                files_unchanged = current is not None and _files_match(
+                    existing_files[current_id], stats
+                )
+                if (
+                    files_unchanged
+                    and current.status != "error"
+                    and (not needs_reindex or discovered_asset.kind != "spine")
+                ):
                     done += 1
                     self._set_status(replace(self.status(), done=done))
                     continue
@@ -227,7 +238,19 @@ class IndexPipeline:
                             added += 1
                         else:
                             updated += 1
-                        self._embed_asset(record)
+                        unchanged = current is not None and _files_match(
+                            existing_files[current_id], stats
+                        )
+                        if (
+                            unchanged
+                            and current.embedding_version
+                            and discovered_asset.kind != "spine"
+                        ):
+                            mark_embedded(
+                                self._db, current_id, current.embedding_version
+                            )
+                        else:
+                            self._embed_asset(record)
                     self._publish("asset_changed", {"asset_id": current_id})
 
                 if failure is not None:
@@ -242,6 +265,7 @@ class IndexPipeline:
                     self._remove_artifacts(deleted_id)
                 deleted = len(deleted_ids)
 
+            set_str(self._db, "index_version", INDEX_VERSION)
             if self._vectors is not None:
                 self._vectors.optimize()
             touch_workspace_scan(self._db, workspace_id, time.time())
@@ -360,7 +384,7 @@ class IndexPipeline:
                         save_png(image, preview_path)
                         preview_key = preview_path.name
                 except (SpineRenderError, OSError) as exc:
-                    status = "error"
+                    status = "incomplete"
                     error = str(exc)
                     meta["incomplete_reasons"].append(f"Spine 渲染失败：{exc}")
 
