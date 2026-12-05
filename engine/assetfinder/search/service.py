@@ -5,7 +5,8 @@ from ..core.assets_store import AssetCard, get_asset_cards, list_asset_cards
 from ..core.db import Database
 from ..core.lancedb_store import VectorStore
 from .embedder import Embedder
-from .vector_math import combine_vectors
+from .query_planner import QueryPlan, plan_query
+from .vector_math import average_vectors, combine_vectors
 
 KEYWORD_LIMIT = 30
 KEYWORD_SCORE = 0.3
@@ -61,38 +62,77 @@ def _filter_clauses(request: SearchRequest, alias: str = "a") -> list[str]:
 
 
 def _keyword_page(
-    db: Database, request: SearchRequest, offset: int, limit: int
+    db: Database,
+    request: SearchRequest,
+    offset: int,
+    limit: int,
+    plan: QueryPlan | None = None,
 ) -> SearchPage:
-    by_id = get_asset_cards(db, _keyword_ids(db, request, limit=200))
+    by_id = get_asset_cards(
+        db,
+        _keyword_ids(
+            db,
+            request,
+            limit=200,
+            terms=plan.keyword_terms if plan is not None else None,
+        ),
+    )
     cards = [replace(card, score=KEYWORD_SCORE) for card in by_id.values()]
     cards.sort(key=lambda card: card.display_name)
     return SearchPage(cards[offset : offset + limit], len(cards), offset, limit, False)
 
 
-def _keyword_ids(db: Database, request: SearchRequest, limit: int = KEYWORD_LIMIT) -> list[str]:
+def _keyword_ids(
+    db: Database,
+    request: SearchRequest,
+    limit: int = KEYWORD_LIMIT,
+    terms: Sequence[str] | None = None,
+) -> list[str]:
     query = (request.query or "").strip().lower()
     if not query:
         return []
-    escaped = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-    like = f"%{escaped}%"
-    clauses = ["w.enabled = 1", *_filter_clauses(request)]
-    clauses.append(
-        "(lower(a.display_name) like ? escape '\\' or lower(a.caption) like ? escape '\\'"
-        " or lower(a.primary_path) like ? escape '\\')"
+    raw_terms = tuple(
+        dict.fromkeys(
+            term.strip().lower() for term in (terms or (query,)) if term.strip()
+        )
     )
+    clauses = ["w.enabled = 1", *_filter_clauses(request)]
+    like_clauses = []
+    params: list[str] = []
+    for term in raw_terms:
+        like = f"%{term}%"
+        like_clauses.append(
+            "(lower(a.display_name) like ? or lower(a.caption) like ?"
+            " or lower(a.primary_path) like ?)"
+        )
+        params.extend((like, like, like))
+    clauses.append("(" + " or ".join(like_clauses) + ")")
     sql = (
         "select a.id from assets a join workspaces w on w.id = a.workspace_id"
         f" where {' and '.join(clauses)} limit {limit}"
     )
     with db.connect() as conn:
-        rows = conn.execute(sql, (like, like, like)).fetchall()
+        rows = conn.execute(sql, tuple(params)).fetchall()
     return [row["id"] for row in rows]
 
 
-def _query_vector(embedder: Embedder, request: SearchRequest) -> list[float] | None:
+def _query_vector(
+    embedder: Embedder,
+    request: SearchRequest,
+    plan: QueryPlan | None = None,
+) -> list[float] | None:
     text_vector = None
     if request.query:
-        text_vector = embedder.encode_text(request.query)
+        texts = [request.query]
+        if plan is not None:
+            texts.extend(plan.expansions)
+        vectors = [embedder.encode_text(text) for text in texts]
+        if len(vectors) == 1:
+            text_vector = vectors[0]
+        else:
+            expansion_weight = 0.4 / max(1, len(vectors) - 1)
+            weights = [0.6, *([expansion_weight] * (len(vectors) - 1))]
+            text_vector = average_vectors(vectors, weights)
     if request.image_vector is not None and text_vector is not None:
         return combine_vectors(request.image_vector, text_vector, request.text_weight)
     if request.image_vector is not None:
@@ -114,6 +154,8 @@ def search_assets(
     if request.filters.workspace_id is not None and request.filters.workspace_id not in enabled:
         return SearchPage([], 0, offset, limit, False)
 
+    plan = plan_query(request.query) if request.query else None
+
     if not request.query and request.image_vector is None:
         cards, total = list_asset_cards(
             db,
@@ -128,12 +170,12 @@ def search_assets(
     needs_text = bool(request.query)
     if vectors is None:
         if needs_text:
-            return _keyword_page(db, request, offset, limit)
+            return _keyword_page(db, request, offset, limit, plan)
         return SearchPage([], 0, offset, limit, False)
     if needs_text and (embedder is None or not getattr(embedder, "ready", False)):
-        return _keyword_page(db, request, offset, limit)
+        return _keyword_page(db, request, offset, limit, plan)
 
-    vector = _query_vector(embedder, request)
+    vector = _query_vector(embedder, request, plan)
     if vector is None:
         return SearchPage([], 0, offset, limit, False)
 
@@ -159,7 +201,9 @@ def search_assets(
     }
     cards = {asset_id: card for asset_id, card in cards.items() if asset_id in scores}
 
-    keyword_ids = _keyword_ids(db, request)
+    keyword_ids = _keyword_ids(
+        db, request, terms=plan.keyword_terms if plan is not None else None
+    )
     missing = [asset_id for asset_id in keyword_ids if asset_id not in cards]
     cards.update(get_asset_cards(db, missing))
     for asset_id in keyword_ids:

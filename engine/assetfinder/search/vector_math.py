@@ -22,3 +22,21 @@ def combine_vectors(
         for image_value, text_value in zip(image, text)
     ]
     return normalize(combined)
+
+
+def average_vectors(
+    vectors: Sequence[Sequence[float]],
+    weights: Sequence[float],
+) -> list[float]:
+    if not vectors:
+        return []
+    total = sum(weights)
+    if total == 0:
+        weights = [1.0] * len(vectors)
+        total = float(len(vectors))
+    result = [0.0] * len(vectors[0])
+    for vector, weight in zip(vectors, weights):
+        normalized = normalize(vector)
+        for index, value in enumerate(normalized):
+            result[index] += value * (weight / total)
+    return normalize(result)
