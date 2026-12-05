@@ -236,6 +236,14 @@ def assets_without_embeddings(db: Database, limit: int) -> list[AssetRecord]:
     return [_row_to_record(row) for row in rows]
 
 
+def update_asset_meta(db: Database, asset_id: str, meta: dict) -> None:
+    with db.connect() as conn:
+        conn.execute(
+            "update assets set meta = ? where id = ?",
+            (json.dumps(meta, ensure_ascii=False), asset_id),
+        )
+
+
 def mark_embedded(db: Database, asset_id: str, version: str) -> None:
     with db.connect() as conn:
         conn.execute(

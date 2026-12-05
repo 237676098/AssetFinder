@@ -5,6 +5,7 @@ from ..core.assets_store import AssetCard, get_asset_cards, list_asset_cards
 from ..core.db import Database
 from ..core.lancedb_store import VectorStore
 from .embedder import Embedder
+from .facets import facet_boost
 from .query_planner import QueryPlan, plan_query
 from .vector_math import average_vectors, combine_vectors
 
@@ -77,7 +78,10 @@ def _keyword_page(
             terms=plan.keyword_terms if plan is not None else None,
         ),
     )
-    cards = [replace(card, score=KEYWORD_SCORE) for card in by_id.values()]
+    cards = [
+        replace(card, score=min(1.0, KEYWORD_SCORE + facet_boost(card.meta, plan)))
+        for card in by_id.values()
+    ]
     cards.sort(key=lambda card: card.display_name)
     return SearchPage(cards[offset : offset + limit], len(cards), offset, limit, False)
 
@@ -200,6 +204,8 @@ def search_assets(
         if hit.asset_id in cards
     }
     cards = {asset_id: card for asset_id, card in cards.items() if asset_id in scores}
+    for asset_id, card in cards.items():
+        scores[asset_id] = min(1.0, scores[asset_id] + facet_boost(card.meta, plan))
 
     keyword_ids = _keyword_ids(
         db, request, terms=plan.keyword_terms if plan is not None else None
@@ -209,10 +215,14 @@ def search_assets(
     for asset_id in keyword_ids:
         if asset_id not in cards:
             continue
+        card = cards[asset_id]
+        boost = facet_boost(card.meta, plan)
         if asset_id in scores:
-            scores[asset_id] = min(1.0, max(scores[asset_id] + KEYWORD_BOOST, KEYWORD_SCORE))
+            scores[asset_id] = min(
+                1.0, max(scores[asset_id] + KEYWORD_BOOST, KEYWORD_SCORE) + boost
+            )
         else:
-            scores[asset_id] = KEYWORD_SCORE
+            scores[asset_id] = min(1.0, KEYWORD_SCORE + boost)
 
     items = [replace(card, score=scores[asset_id]) for asset_id, card in cards.items()]
     items.sort(key=lambda card: (-(card.score or 0.0), card.display_name))

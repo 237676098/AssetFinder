@@ -132,6 +132,16 @@ class VectorStore:
         except Exception:
             logger.exception("LanceDB optimize failed")
 
+    def all_vectors(self) -> dict[str, list[float]]:
+        table = self._open()
+        if table is None:
+            return {}
+        rows = table.to_arrow().to_pylist()
+        return {
+            str(row["asset_id"]): [float(value) for value in row["vector"]]
+            for row in rows
+        }
+
     def get_vector(self, asset_id: str) -> list[float] | None:
         table = self._open()
         if table is None:

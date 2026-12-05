@@ -84,3 +84,5 @@ pnpm --dir desktop dev
 - 浏览首屏：约 19ms。
 
 性能修正：LanceDB 逐条 upsert 会产生大量小 fragment，索引结束后必须调用 `optimize()` 合并；检索结果改为单次批量水合 `get_asset_cards()`，避免每条结果打开一次 SQLite 连接。文本查询向量增加 256 条 LRU 缓存。
+
+结构化语义层（Phase 2 第一步）：`scripts/classify_facets.py` 用现有 CLIP 图像向量做零样本分类，为每个资产写入 `placement/category/color/style` facets（需模型已下载）。查询侧 `query_planner.py` 提取空间/类别/颜色词并生成扩展，检索时对 facet 命中做软加权。VLM 生成 caption 仍是下一层增强。
