@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 from typing import Mapping, Sequence
 
+from .facet_lexicon import LexicalFacets, placement_zh
 from .query_planner import QueryPlan
 
 FACET_VERSION = "clip-facets-v1"
@@ -78,6 +79,7 @@ def select_labels(
 def classify_facets(
     image_vector: Sequence[float],
     vectors: Mapping[str, Mapping[str, Sequence[float]]],
+    lexical: LexicalFacets | None = None,
 ) -> dict:
     facets: dict = {"version": FACET_VERSION}
     for group, label_vectors in vectors.items():
@@ -87,6 +89,18 @@ def classify_facets(
             facets[f"{group}_scores"] = {
                 label: round(score, 4) for label, score in scores.items()
             }
+    if lexical is not None and lexical.matched:
+        facets["source"] = "lexicon"
+        facets["lexicon"] = lexical.matched
+        if lexical.category:
+            facets["category"] = list(lexical.category)
+        if lexical.placement:
+            facets["placement"] = list(lexical.placement)
+        else:
+            facets.pop("placement", None)
+    placements = tuple(facets.get("placement", []))
+    if placements:
+        facets["placement_zh"] = placement_zh(placements)
     return facets
 
 
@@ -100,7 +114,15 @@ def facet_boost(meta: Mapping, plan: QueryPlan | None) -> float:
     placements = set(facets.get("placement", []))
     categories = set(facets.get("category", []))
     colors = set(facets.get("color", []))
-    if any(placement in placements for placement in plan.placements):
+    object_categories = {"家具", "道具", "装饰", "摆件", "UI图标", "背景"}
+    blocked_categories = {"角色", "特效"}
+    if (
+        plan.placements
+        and placements
+        and not (categories & blocked_categories)
+        and (categories & object_categories)
+        and any(placement in placements for placement in plan.placements)
+    ):
         boost += PLACEMENT_BOOST
     if any(category in categories for category in plan.categories):
         boost += CATEGORY_BOOST

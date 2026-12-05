@@ -107,9 +107,9 @@ def _keyword_ids(
         like = f"%{term}%"
         like_clauses.append(
             "(lower(a.display_name) like ? or lower(a.caption) like ?"
-            " or lower(a.primary_path) like ?)"
+            " or lower(a.primary_path) like ? or lower(a.meta) like ?)"
         )
-        params.extend((like, like, like))
+        params.extend((like, like, like, like))
     clauses.append("(" + " or ".join(like_clauses) + ")")
     sql = (
         "select a.id from assets a join workspaces w on w.id = a.workspace_id"

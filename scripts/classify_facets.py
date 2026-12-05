@@ -9,6 +9,7 @@ from assetfinder.core.assets_store import update_asset_meta
 from assetfinder.core.db import Database
 from assetfinder.core.lancedb_store import VectorStore
 from assetfinder.search.embedder import ClipEmbedder
+from assetfinder.search.facet_lexicon import lexical_facets
 from assetfinder.search.facets import FACET_PROMPTS, FACET_VERSION, classify_facets
 from assetfinder.search.vector_math import average_vectors
 
@@ -39,7 +40,10 @@ def main() -> None:
     db = Database(settings.db_path)
     store = VectorStore(settings.lance_dir)
     image_vectors = store.all_vectors()
-    sql = "select id, kind, meta from assets where embedding_version is not null"
+    sql = (
+        "select id, kind, display_name, primary_path, meta"
+        " from assets where embedding_version is not null"
+    )
     params: list = []
     if args.kind:
         sql += " and kind = ?"
@@ -59,7 +63,11 @@ def main() -> None:
         existing = meta.get("facets") or {}
         if not args.force and existing.get("version") == FACET_VERSION:
             continue
-        facets = classify_facets(vector, vectors)
+        animations = tuple(meta.get("animations") or ())
+        lexical = lexical_facets(
+            row["display_name"], row["primary_path"], animations
+        )
+        facets = classify_facets(vector, vectors, lexical)
         meta["facets"] = facets
         update_asset_meta(db, row["id"], meta)
         updated += 1
