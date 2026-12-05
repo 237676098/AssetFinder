@@ -40,7 +40,6 @@ export function SpinePlayer({ asset }: Props) {
       showControls: false,
       alpha: true,
       backgroundColor: "#00000000",
-      viewport: { x: 0, y: 0, width: 480, height: 360, animations: {} },
       success: (player: SpinePlayerLike) => {
         if (cancelled) {
           stopSpinePlayer(player);

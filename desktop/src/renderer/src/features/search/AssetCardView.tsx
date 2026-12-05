@@ -1,5 +1,5 @@
 import { Card, Tag } from "antd";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import { buildApiUrl } from "../../../../shared/api";
 import type { AssetCard } from "../../../../shared/types";
@@ -15,8 +15,10 @@ interface Props {
 export function AssetCardView({ card, onSelect }: Props) {
   const [hovered, setHovered] = useState(false);
   const [previewActive, setPreviewActive] = useState(false);
+  const [previewReady, setPreviewReady] = useState(false);
   const animatable =
     (card.kind === "apng" || card.kind === "spine") && card.status === "ready";
+  const markPreviewReady = useCallback(() => setPreviewReady(true), []);
   const thumbUrl = card.thumb_url
     ? buildApiUrl(
         window.assetfinder.engine.baseUrl,
@@ -26,6 +28,7 @@ export function AssetCardView({ card, onSelect }: Props) {
     : undefined;
 
   useEffect(() => {
+    setPreviewReady(false);
     if (!hovered || !animatable) {
       setPreviewActive(false);
       return;
@@ -44,9 +47,11 @@ export function AssetCardView({ card, onSelect }: Props) {
         size="small"
         onClick={() => onSelect(card.id)}
         cover={
-          <div className="asset-cover">
+          <div className={`asset-cover${previewReady ? " preview-ready" : ""}`}>
             {thumbUrl ? <img src={thumbUrl} alt={card.display_name} /> : null}
-            {previewActive ? <HoverPreview card={card} /> : null}
+            {previewActive ? (
+              <HoverPreview card={card} onReady={markPreviewReady} />
+            ) : null}
           </div>
         }
       >

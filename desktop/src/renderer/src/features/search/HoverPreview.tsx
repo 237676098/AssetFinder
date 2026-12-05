@@ -8,9 +8,12 @@ import {
 } from "../../../../shared/spine";
 import type { AssetCard, AssetMeta } from "../../../../shared/types";
 
-export const HOVER_PREVIEW_HEIGHT = 150;
+interface HoverPreviewProps {
+  card: AssetCard;
+  onReady: () => void;
+}
 
-function ApngHoverPreview({ card }: { card: AssetCard }) {
+function ApngHoverPreview({ card, onReady }: HoverPreviewProps) {
   const [ready, setReady] = useState(false);
   const engine = window.assetfinder.engine;
   const previewUrl = buildApiUrl(
@@ -19,14 +22,19 @@ function ApngHoverPreview({ card }: { card: AssetCard }) {
     engine.token,
   );
 
+  const handleLoad = () => {
+    setReady(true);
+    onReady();
+  };
+
   return (
     <div className="hover-preview" data-hover-state={ready ? "ready" : "loading"}>
-      <img src={previewUrl} alt="" onLoad={() => setReady(true)} />
+      <img src={previewUrl} alt="" onLoad={handleLoad} />
     </div>
   );
 }
 
-function SpineHoverPreview({ card }: { card: AssetCard }) {
+function SpineHoverPreview({ card, onReady }: HoverPreviewProps) {
   const [ready, setReady] = useState(false);
   const playerRef = useRef<SpinePlayerLike | null>(null);
   const containerId = `hover-spine-${card.id}`;
@@ -47,13 +55,6 @@ function SpineHoverPreview({ card }: { card: AssetCard }) {
       showControls: false,
       alpha: true,
       backgroundColor: "#00000000",
-      viewport: {
-        x: 0,
-        y: 0,
-        width: Math.max(container.clientWidth, 1),
-        height: HOVER_PREVIEW_HEIGHT,
-        animations: {},
-      },
       success: (player: SpinePlayerLike) => {
         if (cancelled) {
           stopSpinePlayer(player);
@@ -65,6 +66,7 @@ function SpineHoverPreview({ card }: { card: AssetCard }) {
         }
         player.play();
         setReady(true);
+        onReady();
       },
       error: () => {
         if (!cancelled) {
@@ -86,7 +88,7 @@ function SpineHoverPreview({ card }: { card: AssetCard }) {
       playerRef.current = null;
       container.innerHTML = "";
     };
-  }, [card.id]);
+  }, [card.id, onReady]);
 
   return (
     <div
@@ -97,12 +99,12 @@ function SpineHoverPreview({ card }: { card: AssetCard }) {
   );
 }
 
-export function HoverPreview({ card }: { card: AssetCard }) {
+export function HoverPreview({ card, onReady }: HoverPreviewProps) {
   if (card.kind === "apng") {
-    return <ApngHoverPreview card={card} />;
+    return <ApngHoverPreview card={card} onReady={onReady} />;
   }
   if (card.kind === "spine") {
-    return <SpineHoverPreview card={card} />;
+    return <SpineHoverPreview card={card} onReady={onReady} />;
   }
   return null;
 }

@@ -20,14 +20,14 @@ def test_image_thumbnail_contain(tmp_path):
     assert thumb.size == (256, 64)
 
 
-def test_apng_thumbnail_has_three_panels(tmp_path):
-    frames = [Image.new("RGBA", (8, 8), (i * 60, 0, 0, 255)) for i in range(3)]
+def test_apng_thumbnail_uses_middle_frame(tmp_path):
+    frames = [Image.new("RGBA", (4, 8), (i * 60, 0, 0, 255)) for i in range(3)]
     p = tmp_path / "a.png"
     frames[0].save(p, save_all=True, append_images=frames[1:])
     thumb = make_apng_thumbnail(p)
-    assert thumb.size == (768, 256)
-    assert thumb.getpixel((10, 10))[0] == 0
-    assert thumb.getpixel((768 - 10, 10))[0] == 120
+    assert thumb.size == (256, 256)
+    assert thumb.getpixel((128, 128))[0] == 60
+    assert thumb.getpixel((0, 0))[3] == 0
 
 
 def _spine_fixture(tmp_path):

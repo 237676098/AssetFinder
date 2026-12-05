@@ -48,16 +48,10 @@ def make_apng_thumbnail(path: Path) -> Image.Image:
     try:
         with Image.open(path) as image:
             frames = int(getattr(image, "n_frames", 1))
-            if frames <= 1:
-                image.load()
-                return _fit_contain(image)
-            indexes = [0, frames // 2, frames - 1]
-            canvas = Image.new("RGBA", (THUMB_SIZE * 3, THUMB_SIZE), (0, 0, 0, 0))
-            for position, index in enumerate(indexes):
-                image.seek(index)
-                panel = _fit_contain(image)
-                canvas.alpha_composite(panel, (position * THUMB_SIZE, 0))
-            return canvas
+            if frames > 1:
+                image.seek(frames // 2)
+            image.load()
+            return _fit_contain(image)
     except PreviewError:
         raise
     except Exception as exc:
