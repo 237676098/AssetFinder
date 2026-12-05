@@ -90,3 +90,5 @@ pnpm --dir desktop dev
 facet 规则：角色/特效不参与 placement 加权；placement 的中文别名（地面/落地/墙面/贴墙/悬挂/按钮/背景）写入 meta，可被关键词命中。真实库实测该 query 的 Top 结果由“冰箱/角色混杂”变为桌子、椅子、冰箱、地毯等落地物，角色序列明显后移。VLM 生成 caption 仍是下一层增强。
 
 评测闭环：`evaluation/queries.json` + `scripts/evaluate_search.py`，覆盖 28 条真实查询，输出 hit@10 / MRR / nDCG@10。2026-12-05 基线：无扩展 0.464 / 0.287 / 0.329；查询扩展 0.750 / 0.597 / 0.633；叠加 facet+词法先验 0.786 / 0.685 / 0.709。
+
+Spine 代表帧：渲染器最多采样 6 个动画/时间点，选非透明面积最大帧；`meta.render_time/render_alpha` 记录选择。重建后 844/870 个 Spine 带代表帧元数据。自动选帧后 hit@10 持平 0.786，MRR/nDCG 略降至 0.609/0.651，说明“面积最大”不一定语义最代表，后续需要按评测做帧策略 A/B。

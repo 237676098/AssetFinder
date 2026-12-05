@@ -41,7 +41,7 @@ from .thumbnails import (
 
 logger = logging.getLogger(__name__)
 
-INDEX_VERSION = "2026-12-05-spine-render-1"
+INDEX_VERSION = "2026-12-05-spine-frame-2"
 
 KIND_LABELS = {"image": "静态图片", "apng": "动态图", "spine": "Spine 动画"}
 
@@ -375,6 +375,8 @@ class IndexPipeline:
                     )
                     meta["render_path"] = str(render_path)
                     meta["render_animation"] = render.get("animation")
+                    meta["render_time"] = render.get("time")
+                    meta["render_alpha"] = render.get("alpha")
                     meta["render_animations"] = render.get("animations", [])
                     with Image.open(render_path) as image:
                         width, height = image.size

@@ -26,37 +26,18 @@ function pageNames(atlasText) {
   return names;
 }
 
-function preferredAnimation(animationNames) {
-  const preferred = ["idle", "run", "walk", "default", "open"];
-  return (
-    preferred.find((name) => animationNames.includes(name)) ??
-    animationNames[0] ??
-    null
-  );
-}
-
-export async function renderSpine({
-  jsonPath,
-  atlasPath,
-  outPath,
-  size = 512,
-  animation = null,
-  time = null,
-}) {
+async function loadSkeletonData(jsonPath, atlasPath) {
   const [rawAtlasText, jsonText] = await Promise.all([
     readFile(atlasPath, "utf8"),
     readFile(jsonPath, "utf8"),
   ]);
-  // Spine's 3.8 atlas reader expects a blank line before the first page.
   const atlasText = rawAtlasText.startsWith("\n")
     ? rawAtlasText
     : `\n${rawAtlasText}`;
-
   const images = new Map();
   for (const pageName of pageNames(atlasText)) {
     images.set(pageName, await loadImage(join(dirname(atlasPath), pageName)));
   }
-
   const atlas = new spine.TextureAtlas(atlasText, (pageName) => {
     const image = images.get(pageName);
     if (!image) {
@@ -64,10 +45,12 @@ export async function renderSpine({
     }
     return new spine.canvas.CanvasTexture(image);
   });
-
-  const data = new spine.SkeletonJson(
+  return new spine.SkeletonJson(
     new spine.AtlasAttachmentLoader(atlas),
   ).readSkeletonData(JSON.parse(jsonText));
+}
+
+function createSkeleton(data) {
   const skeleton = new spine.Skeleton(data);
   const defaultSkin = data.defaultSkin?.name ?? "default";
   try {
@@ -76,25 +59,32 @@ export async function renderSpine({
     // Skeleton without a named skin still renders its setup attachments.
   }
   skeleton.setToSetupPose();
+  return skeleton;
+}
 
-  const animationNames = (data.animations ?? []).map((item) => item.name);
-  const animationName = animation ?? preferredAnimation(animationNames);
-  if (animationName) {
-    const item = data.animations.find(
-      (candidate) => candidate.name === animationName,
-    );
-    const duration = item?.duration ?? 0;
-    const state = new spine.AnimationState(new spine.AnimationStateData(data));
-    state.setAnimation(0, animationName, true);
-    state.update(time ?? Math.min(0.2, duration * 0.2));
-    state.apply(skeleton);
+function applyFrame(skeleton, data, animation, time) {
+  if (!animation) {
+    return;
   }
+  const item = data.animations.find((candidate) => candidate.name === animation);
+  if (!item) {
+    return;
+  }
+  const state = new spine.AnimationState(new spine.AnimationStateData(data));
+  state.setAnimation(0, animation, true);
+  state.update(time);
+  state.apply(skeleton);
+}
+
+function renderFrame(data, { animation, time, size }) {
+  const skeleton = createSkeleton(data);
+  applyFrame(skeleton, data, animation, time);
   skeleton.updateWorldTransform();
 
   const offset = new spine.Vector2();
   const bounds = new spine.Vector2();
   skeleton.getBounds(offset, bounds);
-  const padding = 24;
+  const padding = Math.max(16, Math.round(size * 0.05));
   const scale = Math.min(
     (size - padding * 2) / Math.max(bounds.x, 1),
     (size - padding * 2) / Math.max(bounds.y, 1),
@@ -113,15 +103,98 @@ export async function renderSpine({
   new spine.canvas.SkeletonRenderer(context).draw(skeleton);
   context.restore();
 
-  await mkdir(dirname(outPath), { recursive: true });
-  await writeFile(outPath, canvas.toBuffer("image/png"));
+  const pixels = context.getImageData(0, 0, size, size).data;
+  let alpha = 0;
+  let minX = size;
+  let minY = size;
+  let maxX = 0;
+  let maxY = 0;
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      if (pixels[(y * size + x) * 4 + 3] > 16) {
+        alpha++;
+        if (x < minX) minX = x;
+        if (y < minY) minY = y;
+        if (x > maxX) maxX = x;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+  const area = alpha ? (maxX - minX + 1) * (maxY - minY + 1) : 0;
+  return { canvas, alpha, area, bounds: { width: bounds.x, height: bounds.y } };
+}
+
+function preferredAnimation(animationNames) {
+  const pattern = /^(idle|run|walk|default|open|show|appear)/i;
+  return animationNames.find((name) => pattern.test(name)) ?? animationNames[0] ?? null;
+}
+
+function candidateFrames(data, animation, time) {
+  const names = (data.animations ?? []).map((item) => item.name);
+  if (animation !== null || time !== null) {
+    return [{ animation: animation ?? names[0] ?? null, time: time ?? 0 }];
+  }
+  if (!names.length) {
+    return [{ animation: null, time: 0 }];
+  }
+  const preferred = names.filter((name) =>
+    /^(idle|run|walk|default|open|show|appear)/i.test(name),
+  );
+  const picked = (preferred.length ? preferred : names).slice(0, 3);
+  const frames = [];
+  for (const name of picked) {
+    const item = data.animations.find((candidate) => candidate.name === name);
+    const duration = item?.duration ?? 0;
+    const times = duration > 0
+      ? [duration * 0.25, duration * 0.5, duration * 0.75]
+      : [0];
+    for (const frameTime of times) {
+      frames.push({ animation: name, time: frameTime });
+    }
+  }
+  return frames.slice(0, 6);
+}
+
+export async function renderSpine({
+  jsonPath,
+  atlasPath,
+  outPath,
+  size = 512,
+  animation = null,
+  time = null,
+}) {
+  const data = await loadSkeletonData(jsonPath, atlasPath);
+  const frames = candidateFrames(data, animation, time);
+  let best = null;
+  for (const frame of frames) {
+    const result = renderFrame(data, { ...frame, size: 256 });
+    if (
+      best === null ||
+      result.alpha > best.result.alpha ||
+      (result.alpha === best.result.alpha && result.area > best.result.area)
+    ) {
+      best = { frame, result };
+    }
+  }
+  if (!best || best.result.alpha === 0) {
+    const setup = renderFrame(data, { animation: null, time: 0, size: 256 });
+    if (setup.alpha > 0) {
+      best = { frame: { animation: null, time: 0 }, result: setup };
+    }
+  }
+  const final = renderFrame(data, { ...best.frame, size });
+  const outDir = dirname(outPath);
+  await mkdir(outDir, { recursive: true });
+  await writeFile(outPath, final.canvas.toBuffer("image/png"));
 
   return {
-    animation: animationName,
-    animations: animationNames,
-    width: bounds.x,
-    height: bounds.y,
-    scale,
+    animation: best.frame.animation,
+    animations: (data.animations ?? []).map((item) => item.name),
+    time: best.frame.time,
+    alpha: best.result.alpha,
+    candidates: frames.length,
+    width: final.bounds.width,
+    height: final.bounds.height,
     size,
   };
 }
