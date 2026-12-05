@@ -88,3 +88,5 @@ pnpm --dir desktop dev
 结构化语义层（Phase 2 第一步）：`scripts/classify_facets.py` 用现有 CLIP 图像向量做零样本分类，并融合名称/目录词法先验（家具、角色、UI、背景、特效等），为每个资产写入 `placement/category/color/style` facets（需模型已下载）。查询侧 `query_planner.py` 提取空间/类别/颜色词并生成扩展，检索时对 facet 命中做软加权。
 
 facet 规则：角色/特效不参与 placement 加权；placement 的中文别名（地面/落地/墙面/贴墙/悬挂/按钮/背景）写入 meta，可被关键词命中。真实库实测该 query 的 Top 结果由“冰箱/角色混杂”变为桌子、椅子、冰箱、地毯等落地物，角色序列明显后移。VLM 生成 caption 仍是下一层增强。
+
+评测闭环：`evaluation/queries.json` + `scripts/evaluate_search.py`，覆盖 28 条真实查询，输出 hit@10 / MRR / nDCG@10。2026-12-05 基线：无扩展 0.464 / 0.287 / 0.329；查询扩展 0.750 / 0.597 / 0.633；叠加 facet+词法先验 0.786 / 0.685 / 0.709。

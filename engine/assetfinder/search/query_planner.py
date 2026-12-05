@@ -12,6 +12,30 @@ CATEGORY_TERMS = (
     "家具", "道具", "装饰", "摆件", "挂饰", "角色", "特效", "动画", "图标", "按钮", "背景", "场景"
 )
 
+OBJECT_SYNONYMS = {
+    "冰箱": ("bingxiang", "fridge"),
+    "桌子": ("zhuozi", "table", "desk"),
+    "椅子": ("yizi", "chair"),
+    "地毯": ("dici", "carpet", "rug"),
+    "按钮": ("btn", "anniu", "button"),
+    "图标": ("icon", "tubiao"),
+    "背景": ("bg", "background", "beijing"),
+    "海报": ("haibao", "poster", "qiang"),
+    "灯": ("deng", "lamp", "light"),
+    "蘑菇": ("fun2", "mushroom"),
+    "沙发": ("shafa", "sofa"),
+    "风扇": ("fengshan", "fan"),
+    "窗户": ("chuang", "window"),
+    "门": ("door", "men"),
+    "树": ("shu", "tree"),
+    "山": ("shan", "mountain"),
+    "云": ("yun", "cloud"),
+    "花": ("hua", "flower"),
+    "箱子": ("xiang", "box", "gouwukuang"),
+    "厨房": ("chufang", "kitchen"),
+    "家电": ("jiadian", "appliance"),
+}
+
 COLOR_TERMS = (
     "红色", "蓝色", "绿色", "黄色", "粉色", "紫色", "黑色", "白色", "金色", "银色", "透明",
     "red", "blue", "green", "yellow", "pink", "purple", "black", "white", "gold",
@@ -25,6 +49,7 @@ class QueryPlan:
     placements: tuple[str, ...]
     categories: tuple[str, ...]
     colors: tuple[str, ...]
+    synonyms: tuple[str, ...]
     keyword_terms: tuple[str, ...]
 
 
@@ -39,6 +64,14 @@ def plan_query(query: str) -> QueryPlan:
     )
     categories = tuple(term for term in CATEGORY_TERMS if term in lowered)
     colors = tuple(term for term in COLOR_TERMS if term in lowered)
+    synonyms = tuple(
+        dict.fromkeys(
+            synonym
+            for term, values in OBJECT_SYNONYMS.items()
+            if term in lowered
+            for synonym in values
+        )
+    )
 
     expansions: list[str] = []
     if "floor" in placements and "wall" in placements:
@@ -62,12 +95,13 @@ def plan_query(query: str) -> QueryPlan:
         expansions.append(f"{color} 的素材")
 
     deduped = tuple(dict.fromkeys(item for item in expansions if item and item != original))
-    keyword_terms = tuple(dict.fromkeys((original, *deduped)))[:8]
+    keyword_terms = tuple(dict.fromkeys((original, *deduped, *synonyms)))[:12]
     return QueryPlan(
         original=original,
         expansions=deduped[:8],
         placements=placements,
         categories=categories,
         colors=colors,
+        synonyms=synonyms,
         keyword_terms=keyword_terms,
     )

@@ -10,7 +10,7 @@ from .query_planner import QueryPlan, plan_query
 from .vector_math import average_vectors, combine_vectors
 
 KEYWORD_LIMIT = 30
-KEYWORD_SCORE = 0.3
+KEYWORD_SCORE = 0.5
 KEYWORD_BOOST = 0.1
 SEMANTIC_LIMIT = 200
 
@@ -30,6 +30,8 @@ class SearchRequest:
     filters: SearchFilters
     limit: int = 100
     offset: int = 0
+    use_expansions: bool = True
+    use_facets: bool = True
 
 
 @dataclass(frozen=True)
@@ -75,11 +77,22 @@ def _keyword_page(
             db,
             request,
             limit=200,
-            terms=plan.keyword_terms if plan is not None else None,
+            terms=(
+                plan.keyword_terms
+                if plan is not None and request.use_expansions
+                else None
+            ),
         ),
     )
     cards = [
-        replace(card, score=min(1.0, KEYWORD_SCORE + facet_boost(card.meta, plan)))
+        replace(
+            card,
+            score=min(
+                1.0,
+                KEYWORD_SCORE
+                + (facet_boost(card.meta, plan) if request.use_facets else 0.0),
+            ),
+        )
         for card in by_id.values()
     ]
     cards.sort(key=lambda card: card.display_name)
@@ -107,9 +120,9 @@ def _keyword_ids(
         like = f"%{term}%"
         like_clauses.append(
             "(lower(a.display_name) like ? or lower(a.caption) like ?"
-            " or lower(a.primary_path) like ? or lower(a.meta) like ?)"
+            " or lower(a.primary_path) like ?)"
         )
-        params.extend((like, like, like, like))
+        params.extend((like, like, like))
     clauses.append("(" + " or ".join(like_clauses) + ")")
     sql = (
         "select a.id from assets a join workspaces w on w.id = a.workspace_id"
@@ -128,7 +141,7 @@ def _query_vector(
     text_vector = None
     if request.query:
         texts = [request.query]
-        if plan is not None:
+        if plan is not None and request.use_expansions:
             texts.extend(plan.expansions)
         vectors = [embedder.encode_text(text) for text in texts]
         if len(vectors) == 1:
@@ -204,11 +217,20 @@ def search_assets(
         if hit.asset_id in cards
     }
     cards = {asset_id: card for asset_id, card in cards.items() if asset_id in scores}
-    for asset_id, card in cards.items():
-        scores[asset_id] = min(1.0, scores[asset_id] + facet_boost(card.meta, plan))
+    if plan is not None and request.use_facets:
+        for asset_id, card in cards.items():
+            scores[asset_id] = min(
+                1.0, scores[asset_id] + facet_boost(card.meta, plan)
+            )
 
     keyword_ids = _keyword_ids(
-        db, request, terms=plan.keyword_terms if plan is not None else None
+        db,
+        request,
+        terms=(
+            plan.keyword_terms
+            if plan is not None and request.use_expansions
+            else None
+        ),
     )
     missing = [asset_id for asset_id in keyword_ids if asset_id not in cards]
     cards.update(get_asset_cards(db, missing))
@@ -216,7 +238,7 @@ def search_assets(
         if asset_id not in cards:
             continue
         card = cards[asset_id]
-        boost = facet_boost(card.meta, plan)
+        boost = facet_boost(card.meta, plan) if request.use_facets else 0.0
         if asset_id in scores:
             scores[asset_id] = min(
                 1.0, max(scores[asset_id] + KEYWORD_BOOST, KEYWORD_SCORE) + boost

@@ -31,3 +31,6 @@ Thumbs.db
 .env.*
 # Spine render service artifacts
 services/spine-render/test/tmp/
+
+# generated evaluation results
+evaluation/latest-results.json
