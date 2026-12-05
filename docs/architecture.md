@@ -59,6 +59,12 @@ workspace → discover_workspace（分类/Spine 聚合/排除规则/跳过符号
 - 空查询：SQLite 按 `indexed_at DESC` 分页浏览。
 - 已禁用 workspace 的资产永远不参与检索与总数。
 
+### 网格悬停预览
+
+- 网格默认只加载静态 WebP 缩略图；APNG / Spine 卡片悬停 300ms 后按需加载动画，移开立即卸载。
+- APNG 直接播放原始 APNG；Spine 复用内嵌 3.8 播放器，同一时刻只保留一个预览实例，离开时停止渲染并释放 WebGL 上下文。
+- 实测（3528 素材、266×150 卡片）：悬停后合计约 350ms 出现动画（含 300ms 防误触延迟），热加载 14ms，悬停播放 57fps、无超过 50ms 的长任务。
+
 ## 6. 错误处理
 
 - API 错误统一 `{"code": str, "message": str}`。

@@ -1,6 +1,11 @@
 import { Alert, Flex, Select, Typography } from "antd";
 import { useEffect, useRef, useState } from "react";
 
+import {
+  preferredSpineAnimation,
+  spineFileUrls,
+  stopSpinePlayer,
+} from "../../../shared/spine";
 import type { AssetDetail, AssetMeta } from "../../../shared/types";
 
 interface Props {
@@ -10,13 +15,13 @@ interface Props {
 export function SpinePlayer({ asset }: Props) {
   const meta = asset.meta as AssetMeta;
   const animations = (meta.animations ?? []).filter(Boolean);
-  const [animation, setAnimation] = useState(animations[0] ?? "");
+  const [animation, setAnimation] = useState(preferredSpineAnimation(animations) ?? "");
   const [error, setError] = useState<string | null>(null);
   const playerRef = useRef<SpinePlayerLike | null>(null);
   const containerId = `spine-player-${asset.id}`;
 
   useEffect(() => {
-    const first = animations[0] ?? "";
+    const first = preferredSpineAnimation(animations) ?? "";
     setAnimation(first);
     const container = document.getElementById(containerId);
     if (!container) {
@@ -26,18 +31,21 @@ export function SpinePlayer({ asset }: Props) {
       setError("Spine 播放器脚本未加载");
       return;
     }
+    let cancelled = false;
     container.innerHTML = "";
-    const engine = window.assetfinder.engine;
-    const base = `${engine.baseUrl}/api/assets/${asset.id}/spine/${engine.token}`;
-    const isBinary = asset.primary_path.toLowerCase().endsWith(".skel");
+    const urls = spineFileUrls(window.assetfinder.engine, asset);
     const config: Record<string, unknown> = {
-      atlasUrl: `${base}/atlas`,
+      atlasUrl: urls.atlasUrl,
       animation: first || undefined,
       showControls: false,
       alpha: true,
       backgroundColor: "#00000000",
       viewport: { x: 0, y: 0, width: 480, height: 360, animations: {} },
       success: (player: SpinePlayerLike) => {
+        if (cancelled) {
+          stopSpinePlayer(player);
+          return;
+        }
         playerRef.current = player;
         if (first) {
           player.setAnimation(first, true);
@@ -45,13 +53,19 @@ export function SpinePlayer({ asset }: Props) {
         player.play();
         setError(null);
       },
-      error: (_player: SpinePlayerLike, message: string) => setError(String(message)),
+      error: (_player: SpinePlayerLike, message: string) => {
+        if (!cancelled) {
+          setError(String(message));
+        }
+      },
     };
-    config[isBinary ? "skelUrl" : "jsonUrl"] = `${base}/skeleton`;
+    config[urls.isBinary ? "skelUrl" : "jsonUrl"] = urls.skeletonUrl;
     new window.spine.SpinePlayer(containerId, config);
     return () => {
-      container.innerHTML = "";
+      cancelled = true;
+      stopSpinePlayer(playerRef.current);
       playerRef.current = null;
+      container.innerHTML = "";
     };
   }, [asset.id]);
 

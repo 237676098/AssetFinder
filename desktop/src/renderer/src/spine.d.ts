@@ -5,6 +5,8 @@ declare global {
     setAnimation: (name: string, loop?: boolean) => void;
     play: () => void;
     pause: () => void;
+    stopRendering?: () => void;
+    context?: { gl?: WebGLRenderingContext | WebGL2RenderingContext };
   }
 
   interface Window {
