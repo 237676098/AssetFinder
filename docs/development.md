@@ -92,7 +92,24 @@ uv run --project engine python scripts/package_app.py
 
 安装包包含 Electron、Python 引擎、Spine 渲染服务（含 `node_modules`）、llama.cpp VLM 运行时与 Node 运行时；不包含 CLIP/VLM 模型。安装后引擎从 `resources/engine` 启动，Spine 服务从 `resources/spine-render` 启动，VLM 从 `resources/vlm` 启动，数据目录使用 Electron `userData`。
 
-## 8. 本地验收
+## 8. Benchmark
+
+提交前必须跑基准评测（先设置安装版数据目录）：
+
+```bash
+ASSETFINDER_DATA_DIR="$APPDATA/assetfinder-desktop" \
+  uv run --project engine python scripts/benchmark.py
+```
+
+包含：
+
+- `benchmark_search.py`：28 条常规查询 + 4 条人工回归查询（小鸟、挂墙装饰、闹钟、雪人）。通过条件：回归集 hit@10 ≥ 0.75、MRR ≥ 0.40；应用实际使用的 `image+facets` 变体常规 hit@10 不得比 baseline 低 0.02，平均延迟 ≤ 1000ms。
+- `benchmark_render.py --rerender-blanks`：对所有 ready Spine 的空白缩略图用当前渲染器重渲染，通过条件：剩余空白率 ≤ 1%。当前基线 11.48% → 0.47%。
+- 结果写入 `evaluation/latest-search-benchmark.json` 与 `evaluation/latest-render-benchmark.json`（已 gitignore）。
+
+2026-12-08 实测：常规集 hit@10/MRR/nDCG = 0.786/0.762/0.768，回归集 1.000/1.000/1.000，平均检索 83ms；Spine 空白缩略图 4/845。
+
+## 9. 本地验收
 
 ```bash
 uv run --project engine python scripts/make_samples.py "$TEMP/assetfinder-samples"
@@ -103,7 +120,7 @@ pnpm --dir desktop dev
 
 只有 Electron 壳的构建命令是 `pnpm --dir desktop build`；完整安装包使用第 7 节的 `scripts/package_app.py`。
 
-## 9. 真实素材库验收
+## 10. 真实素材库验收
 
 测试路径：`D:\work\zuoyebang\shizi-animation`（3509 张 PNG、869 个 atlas、870 个 Spine JSON、27 张 JPG）。
 

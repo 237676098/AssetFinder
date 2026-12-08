@@ -35,6 +35,7 @@ React renderer ─── HTTP + SSE ──> 127.0.0.1:<random>
 - **SQLite**：资产元数据、workspace 配置、文件级指纹、检索关键词与浏览分页。关键词匹配用 `LIKE`（数万条规模足够快，且规避中文 trigram 两字词问题）。
 - **LanceDB**：`assets` 表存图像向量；`captions` 表存 VLM caption 文本向量；标量过滤均下推到 LanceDB。
 - **Spine 元数据**：只认 atlas 里显式的 `pma` 声明；没有声明时统一按非预乘处理，不读取 Cocos meta、也不做像素推断。详情页可手动切换。
+- **Spine 缩略图**：Canvas 渲染使用三角形路径，覆盖 `MeshAttachment`；选帧为空时遍历全部动画与皮肤，避免大量空白卡片。
 - **一致性**：先写预览文件 → 单事务写 SQLite → 写 LanceDB。LanceDB 失败则回滚 SQLite 行；崩溃后的恢复依赖下次启动的增量扫描与 `embedding_version IS NULL` 补算。
 
 ## 4. 索引数据流
@@ -56,7 +57,7 @@ workspace → discover_workspace（分类/Spine 聚合/排除规则/跳过符号
 
 ## 5. 检索数据流
 
-- 文本：CLIP 文本编码 → LanceDB 图像表 + caption 表双路召回 → SQLite 水合 → LIKE 命中加成/补充 → 排序分页。LIKE 同时匹配 VLM 生成的 caption 与标签。
+- 文本：CLIP 文本编码 → LanceDB 图像表召回 → SQLite 水合 → LIKE 命中加成/补充（名称命中优先） → 排序分页。LIKE 同时匹配 VLM 生成的 caption 与标签。
 - 图片：搜索框直接粘贴剪贴板图片上传编码进内存缓存 → 图像向量检索；图文同时存在时 `0.65 * image + 0.35 * text`（“图文并重”为 0.5/0.5）。
 - 空查询：SQLite 按 `indexed_at DESC` 分页浏览。
 - 类型切换（全部 / 图片 / APNG / Spine）只过滤检索结果，不改变索引；普通搜索把 `kind` 下推到 LanceDB，相似搜索从同一组 filters 读取。
@@ -70,7 +71,7 @@ workspace → discover_workspace（分类/Spine 聚合/排除规则/跳过符号
 - 输出结构化 JSON（主体、类别、摆放、可供性、风格、颜色、场景、视角、caption、tags、confidence），写入 `meta.vlm` 和 `caption`。
 - 置信度 ≥ 0.45 时把 placement/category/color/style 合并进 `meta.facets`，参与现有 facet 软加权；低置信度只保留 caption 关键词。
 - 标注任务可暂停/继续/停止；资源重新索引时旧标注会失效并重新排队。
-- 当前使用 caption 关键词、结构化 facet，以及独立 LanceDB `captions` 表保存的 caption 文本向量；查询时按 `0.75` 权重与图像命中融合。低置信度只保留 caption 关键词。
+- 当前使用 caption 关键词与结构化 facet；caption 文本向量保留在独立 LanceDB `captions` 表，但搜索默认 `caption_mode=off`，benchmark 显示当前 caption 向量会污染排序，待质量门槛通过后再启用。
 
 ### 网格悬停预览
 

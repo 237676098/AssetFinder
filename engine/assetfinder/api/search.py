@@ -59,8 +59,8 @@ def card_json(card: AssetCard) -> dict:
     }
 
 
-def _search_page(db, vectors, embedder, request: SearchRequest, caption_vectors=None) -> dict:
-    page = search_assets(db, vectors, embedder, request, caption_vectors)
+def _search_page(db, vectors, embedder, request: SearchRequest, caption_vectors=None, caption_mode="off") -> dict:
+    page = search_assets(db, vectors, embedder, request, caption_vectors, caption_mode)
     return {
         "items": [card_json(card) for card in page.items],
         "total": page.total,
@@ -112,6 +112,7 @@ def search(body: SearchBody, request: Request) -> dict:
             offset=offset,
         ),
         getattr(request.app.state, "caption_vectors", None),
+        "off",
     )
 
 

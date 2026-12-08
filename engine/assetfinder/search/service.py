@@ -12,10 +12,12 @@ from .vector_math import average_vectors, combine_vectors
 
 KEYWORD_LIMIT = 50
 KEYWORD_SCORE = 0.5
+KEYWORD_NAME_SCORE = 0.7
 KEYWORD_BOOST = 0.1
 SEMANTIC_LIMIT = 200
-CAPTION_WEIGHT = 0.75
-CAPTION_MIN_SCORE = 0.25
+CAPTION_WEIGHT = 0.3
+CAPTION_MIN_SCORE = 0.35
+CAPTION_MODES = {"off", "rerank", "full"}
 
 
 @dataclass(frozen=True)
@@ -107,6 +109,7 @@ def _keyword_ids(
     request: SearchRequest,
     limit: int = KEYWORD_LIMIT,
     terms: Sequence[str] | None = None,
+    name_only: bool = False,
 ) -> list[str]:
     query = (request.query or "").strip().lower()
     if not query:
@@ -116,19 +119,25 @@ def _keyword_ids(
             part.strip().lower()
             for term in (terms or (query,))
             for part in (term, *re.split(r"[\s,，、/|]+", term))
-            if len(part.strip()) >= 2
+            if len(part.strip()) >= 1
         )
     )
+    if not raw_terms:
+        return []
     clauses = ["w.enabled = 1", *_filter_clauses(request)]
     like_clauses = []
     params: list[str] = []
     for term in raw_terms:
         like = f"%{term}%"
-        like_clauses.append(
-            "(lower(a.display_name) like ? or lower(a.caption) like ?"
-            " or lower(a.primary_path) like ?)"
-        )
-        params.extend((like, like, like))
+        if name_only:
+            like_clauses.append("(lower(a.display_name) like ?)")
+            params.append(like)
+        else:
+            like_clauses.append(
+                "(lower(a.display_name) like ? or lower(a.caption) like ?"
+                " or lower(a.primary_path) like ?)"
+            )
+            params.extend((like, like, like))
     clauses.append("(" + " or ".join(like_clauses) + ")")
     sql = (
         "select a.id from assets a join workspaces w on w.id = a.workspace_id"
@@ -171,7 +180,10 @@ def search_assets(
     embedder: Embedder | None,
     request: SearchRequest,
     caption_vectors: VectorStore | None = None,
+    caption_mode: str = "rerank",
 ) -> SearchPage:
+    if caption_mode not in CAPTION_MODES:
+        raise ValueError(f"未知 caption 融合模式：{caption_mode}")
     limit = max(1, request.limit)
     offset = max(0, request.offset)
     enabled = _enabled_workspace_ids(db)
@@ -218,7 +230,7 @@ def search_assets(
     )
 
     caption_scores: dict[str, float] = {}
-    if caption_vectors is not None and request.query:
+    if caption_vectors is not None and request.query and caption_mode != "off":
         for hit in caption_vectors.search(
             vector,
             workspace_ids=workspace_ids,
@@ -230,23 +242,26 @@ def search_assets(
                 continue
             caption_scores[hit.asset_id] = min(1.0, max(0.0, hit.score))
 
-    cards = get_asset_cards(
-        db,
-        list(
-            dict.fromkeys(
-                [hit.asset_id for hit in hits] + list(caption_scores)
-            )
-        ),
-    )
+    if caption_mode == "full":
+        candidates = list(
+            dict.fromkeys([hit.asset_id for hit in hits] + list(caption_scores))
+        )
+    else:
+        candidates = [hit.asset_id for hit in hits]
+    cards = get_asset_cards(db, candidates)
     scores: dict[str, float] = {
         hit.asset_id: min(1.0, max(0.0, hit.score))
         for hit in hits
         if hit.asset_id in cards
     }
     for asset_id, score in caption_scores.items():
-        if asset_id in cards:
+        if asset_id not in cards:
+            continue
+        if caption_mode == "full" and asset_id not in scores:
+            scores[asset_id] = score * CAPTION_WEIGHT
+        else:
             scores[asset_id] = min(
-                1.0, max(scores.get(asset_id, 0.0), score * CAPTION_WEIGHT)
+                1.0, scores.get(asset_id, 0.0) + score * CAPTION_WEIGHT
             )
     cards = {
         asset_id: card
@@ -259,14 +274,19 @@ def search_assets(
                 1.0, scores[asset_id] + facet_boost(card.meta, plan)
             )
 
+    keyword_terms = (
+        plan.keyword_terms
+        if plan is not None and request.use_expansions
+        else None
+    )
+    keyword_name_ids = set(
+        _keyword_ids(db, request, terms=keyword_terms, name_only=True)
+    )
     keyword_ids = _keyword_ids(
         db,
         request,
-        terms=(
-            plan.keyword_terms
-            if plan is not None and request.use_expansions
-            else None
-        ),
+        limit=KEYWORD_LIMIT * 4,
+        terms=keyword_terms,
     )
     missing = [asset_id for asset_id in keyword_ids if asset_id not in cards]
     cards.update(get_asset_cards(db, missing))
@@ -275,12 +295,15 @@ def search_assets(
             continue
         card = cards[asset_id]
         boost = facet_boost(card.meta, plan) if request.use_facets else 0.0
+        base_score = (
+            KEYWORD_NAME_SCORE if asset_id in keyword_name_ids else KEYWORD_SCORE
+        )
         if asset_id in scores:
             scores[asset_id] = min(
-                1.0, max(scores[asset_id] + KEYWORD_BOOST, KEYWORD_SCORE) + boost
+                1.0, max(scores[asset_id] + KEYWORD_BOOST, base_score) + boost
             )
         else:
-            scores[asset_id] = min(1.0, KEYWORD_SCORE + boost)
+            scores[asset_id] = min(1.0, base_score + boost)
 
     items = [replace(card, score=scores[asset_id]) for asset_id, card in cards.items()]
     items.sort(key=lambda card: (-(card.score or 0.0), card.display_name))

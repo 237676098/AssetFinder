@@ -1,0 +1,6 @@
+[
+  {"query": "小鸟", "expect": ["hongniao", "huangniao", "lvniao", "ziniao", "zaoniao", "bird"]},
+  {"query": "挂墙上的装饰", "expect": ["haibao", "qiang", "poster"]},
+  {"query": "闹钟", "expect": ["naozhong", "clock"]},
+  {"query": "雪人", "expect": ["xueren", "snowman"]}
+]

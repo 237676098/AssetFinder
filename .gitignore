@@ -35,3 +35,4 @@ services/spine-render/test/tmp/
 
 # generated evaluation results
 evaluation/latest-results.json
+evaluation/latest-*-benchmark.json

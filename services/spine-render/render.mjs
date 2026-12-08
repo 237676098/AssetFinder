@@ -76,9 +76,9 @@ function straightenAlpha(image) {
   return canvas;
 }
 
-function createSkeleton(data) {
+function createSkeleton(data, skinName = null) {
   const skeleton = new spine.Skeleton(data);
-  const defaultSkin = data.defaultSkin?.name ?? "default";
+  const defaultSkin = skinName ?? data.defaultSkin?.name ?? "default";
   try {
     skeleton.setSkinByName(defaultSkin);
   } catch {
@@ -102,8 +102,8 @@ function applyFrame(skeleton, data, animation, time) {
   state.apply(skeleton);
 }
 
-function renderFrame(data, { animation, time, size }) {
-  const skeleton = createSkeleton(data);
+function renderFrame(data, { animation, time, size, skin = null }) {
+  const skeleton = createSkeleton(data, skin);
   applyFrame(skeleton, data, animation, time);
   skeleton.updateWorldTransform();
 
@@ -126,7 +126,9 @@ function renderFrame(data, { animation, time, size }) {
     -(offset.x + bounds.x / 2),
     -(offset.y + bounds.y / 2),
   );
-  new spine.canvas.SkeletonRenderer(context).draw(skeleton);
+  const renderer = new spine.canvas.SkeletonRenderer(context);
+  renderer.triangleRendering = true;
+  renderer.draw(skeleton);
   context.restore();
 
   const pixels = context.getImageData(0, 0, size, size).data;
@@ -208,6 +210,42 @@ export async function renderSpine({
     if (setup.alpha > 0) {
       best = { frame: { animation: null, time: 0 }, result: setup };
     }
+  }
+  // Some exports hide all default-pose attachments and only expose content in
+  // other animations or skins. Probe them before declaring the render empty.
+  if (!best || best.result.alpha === 0) {
+    const frames = [];
+    for (const item of data.animations ?? []) {
+      const duration = item.duration ?? 0;
+      const times = duration > 0 ? [0, duration * 0.5, duration * 0.99] : [0];
+      for (const frameTime of times) {
+        frames.push({ animation: item.name, time: frameTime });
+      }
+      if (frames.length >= 24) break;
+    }
+    for (const frame of frames) {
+      const result = renderFrame(data, { ...frame, size: 256 });
+      if (result.alpha > 0 && (!best || result.alpha > best.result.alpha)) {
+        best = { frame, result };
+      }
+    }
+  }
+  if (!best || best.result.alpha === 0) {
+    for (const skin of data.skins ?? []) {
+      const result = renderFrame(data, {
+        animation: null, time: 0, skin: skin.name, size: 256,
+      });
+      if (result.alpha > 0) {
+        best = { frame: { animation: null, time: 0, skin: skin.name }, result };
+        break;
+      }
+    }
+  }
+  if (!best) {
+    best = {
+      frame: { animation: null, time: 0 },
+      result: { alpha: 0, area: 0, bounds: { width: 0, height: 0 } },
+    };
   }
   const final = renderFrame(data, { ...best.frame, size });
   const outDir = dirname(outPath);

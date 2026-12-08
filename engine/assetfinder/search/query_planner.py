@@ -13,6 +13,10 @@ CATEGORY_TERMS = (
 )
 
 OBJECT_SYNONYMS = {
+    "小鸟": ("niao", "bird"),
+    "鸟": ("niao", "bird"),
+    "闹钟": ("naozhong", "clock", "alarm"),
+    "雪人": ("xueren", "snowman"),
     "冰箱": ("bingxiang", "fridge"),
     "桌子": ("zhuozi", "table", "desk"),
     "椅子": ("yizi", "chair"),
@@ -39,6 +43,12 @@ OBJECT_SYNONYMS = {
 COLOR_TERMS = (
     "红色", "蓝色", "绿色", "黄色", "粉色", "紫色", "黑色", "白色", "金色", "银色", "透明",
     "red", "blue", "green", "yellow", "pink", "purple", "black", "white", "gold",
+)
+
+WALL_OBJECT_TERMS = (
+    "海报", "haibao", "poster", "挂画", "guahua", "相框", "xiangkuang",
+    "挂钟", "guazhong", "墙贴", "qiangtie", "装饰画", "zhuangshihua",
+    "壁灯", "bideng", "置物架", "zhiwujia", "挂钩", "guagou", "窗帘", "chuanglian",
 )
 
 
@@ -82,7 +92,8 @@ def plan_query(query: str) -> QueryPlan:
         expansions.append("落地家具 摆件 道具")
     elif "wall" in placements:
         expansions.append("贴在墙上的装饰")
-        expansions.append("墙面挂饰 海报 壁挂")
+        expansions.append("墙面挂饰 海报 挂画 相框 挂钟 置物架")
+        expansions.extend(WALL_OBJECT_TERMS)
     if "hanging" in placements:
         expansions.append("悬挂装饰 吊挂物件")
     if "ui" in placements:
@@ -101,9 +112,12 @@ def plan_query(query: str) -> QueryPlan:
         for term in LOCATION_TERMS[key]
         if not term.isascii()
     )
+    wall_terms = WALL_OBJECT_TERMS if "wall" in placements else ()
     keyword_terms = tuple(
-        dict.fromkeys((original, *deduped, *synonyms, *location_terms))
-    )[:20]
+        dict.fromkeys(
+            (original, *deduped, *synonyms, *location_terms, *wall_terms)
+        )
+    )[:28]
     return QueryPlan(
         original=original,
         expansions=deduped[:8],
