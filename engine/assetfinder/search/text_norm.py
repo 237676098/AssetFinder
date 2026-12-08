@@ -49,6 +49,16 @@ def pinyin_syllables(text: str) -> list[str]:
     return [s.lower() for s in syllables if s]
 
 
+def chinese_ngrams(text: str) -> tuple[str, ...]:
+    """只生成中文字符 n-gram，用于 caption 关键词召回，不含拼音/位置词扩展。"""
+    grams: list[str] = []
+    for token in tokenize(text):
+        if all(ord(ch) < 128 for ch in token):
+            continue
+        grams.extend(char_ngrams(token))
+    return tuple(dict.fromkeys(grams))
+
+
 @lru_cache(maxsize=8192)
 def query_terms(query: str) -> tuple[str, ...]:
     """把查询词展开为关键词集合（原始词 + 字符 n-gram + 拼音）。"""

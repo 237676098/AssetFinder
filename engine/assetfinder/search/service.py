@@ -8,6 +8,7 @@ from ..core.lancedb_store import VectorStore
 from .embedder import Embedder
 from .facets import facet_boost
 from .query_planner import QueryPlan, plan_query
+from .text_norm import chinese_ngrams
 from .vector_math import average_vectors, combine_vectors
 
 KEYWORD_LIMIT = 50
@@ -37,6 +38,7 @@ class SearchRequest:
     offset: int = 0
     use_expansions: bool = True
     use_facets: bool = True
+    use_keyword_ngrams: bool = True
 
 
 @dataclass(frozen=True)
@@ -69,6 +71,20 @@ def _filter_clauses(request: SearchRequest, alias: str = "a") -> list[str]:
     return clauses
 
 
+def _keyword_terms(
+    request: SearchRequest,
+    plan: QueryPlan | None,
+) -> tuple[str, ...]:
+    if plan is not None and request.use_expansions:
+        return plan.keyword_terms
+    query = (request.query or "").strip()
+    if not query:
+        return ()
+    if request.use_keyword_ngrams:
+        return (query, *chinese_ngrams(query))
+    return (query,)
+
+
 def _keyword_page(
     db: Database,
     request: SearchRequest,
@@ -76,11 +92,7 @@ def _keyword_page(
     limit: int,
     plan: QueryPlan | None = None,
 ) -> SearchPage:
-    terms = (
-        plan.keyword_terms
-        if plan is not None and request.use_expansions
-        else (request.query,)
-    )
+    terms = _keyword_terms(request, plan)
     counts = _keyword_match_weights(db, request, terms=terms)
     keyword_ids = sorted(
         counts, key=lambda asset_id: (-counts[asset_id], asset_id)
@@ -278,11 +290,7 @@ def search_assets(
                 1.0, scores[asset_id] + facet_boost(card.meta, plan)
             )
 
-    keyword_terms = (
-        plan.keyword_terms
-        if plan is not None and request.use_expansions
-        else (request.query,)
-    )
+    keyword_terms = _keyword_terms(request, plan)
     # 按命中关键词的长度加权排序：匹配的词越长、越多，排名越靠前。
     keyword_weights = _keyword_match_weights(db, request, terms=keyword_terms)
     keyword_ids = sorted(

@@ -34,7 +34,7 @@ def evaluate_page(page, expected_ids: set[str]) -> tuple[int | None, float, floa
     return None, 0.0, 0.0
 
 
-def evaluate(queries, db, vectors, embedder, caption_vectors, mode, expansions, facets):
+def evaluate(queries, db, vectors, embedder, caption_vectors, mode, expansions, facets, keyword_ngrams):
     ranks, hits, ndcgs, latencies, rows = [], [], [], [], []
     unresolved: list[str] = []
     for entry in queries:
@@ -51,6 +51,7 @@ def evaluate(queries, db, vectors, embedder, caption_vectors, mode, expansions, 
             offset=0,
             use_expansions=expansions,
             use_facets=facets,
+            use_keyword_ngrams=keyword_ngrams,
         )
         started = time.perf_counter()
         page = search_assets(
@@ -109,21 +110,22 @@ def main() -> None:
     regression = json.loads(Path(args.regression).read_text(encoding="utf-8"))
 
     variants = {
-        "baseline": (None, "off", False, False),
-        "keyword": (None, "off", True, False),
-        "facets": (None, "off", False, True),
-        "image+facets": (None, "off", False, True),
-        "hybrid-rerank": (captions, "rerank", True, True),
-        "hybrid-full": (captions, "full", True, True),
+        "baseline": (None, "off", False, False, False),
+        "keyword": (None, "off", True, False, False),
+        "raw+facets": (None, "off", False, True, False),
+        "ngram+facets": (None, "off", False, True, True),
+        "image+facets": (None, "off", False, True, False),
+        "hybrid-rerank": (captions, "rerank", False, True, True),
+        "hybrid-full": (captions, "full", False, True, True),
     }
     report: dict[str, dict] = {}
-    for name, (store, mode, expansions, facets) in variants.items():
+    for name, (store, mode, expansions, facets, keyword_ngrams) in variants.items():
         report[name] = {
             "standard": evaluate(
-                standard, db, vectors, embedder, store, mode, expansions, facets
+                standard, db, vectors, embedder, store, mode, expansions, facets, keyword_ngrams
             ),
             "regression": evaluate(
-                regression, db, vectors, embedder, store, mode, expansions, facets
+                regression, db, vectors, embedder, store, mode, expansions, facets, keyword_ngrams
             ),
         }
 
