@@ -110,6 +110,8 @@ def main() -> None:
 
     variants = {
         "baseline": (None, "off", False, False),
+        "keyword": (None, "off", True, False),
+        "facets": (None, "off", False, True),
         "image+facets": (None, "off", True, True),
         "hybrid-rerank": (captions, "rerank", True, True),
         "hybrid-full": (captions, "full", True, True),

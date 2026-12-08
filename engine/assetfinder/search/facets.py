@@ -136,4 +136,4 @@ def facet_boost(meta: Mapping, plan: QueryPlan | None) -> float:
         boost += CATEGORY_BOOST
     if any(color in colors for color in plan.colors):
         boost += COLOR_BOOST
-    return min(0.1, boost)
+    return min(0.05, boost)

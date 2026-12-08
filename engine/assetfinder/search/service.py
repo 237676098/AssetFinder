@@ -11,9 +11,9 @@ from .query_planner import QueryPlan, plan_query
 from .vector_math import average_vectors, combine_vectors
 
 KEYWORD_LIMIT = 50
-KEYWORD_SCORE = 0.5
-KEYWORD_BOOST = 0.1
-KEYWORD_COUNT_BOOST = 0.015
+KEYWORD_SCORE = 0.3
+KEYWORD_BOOST = 0.05
+KEYWORD_COUNT_BOOST = 0.005
 SEMANTIC_LIMIT = 200
 CAPTION_WEIGHT = 0.3
 CAPTION_MIN_SCORE = 0.35
