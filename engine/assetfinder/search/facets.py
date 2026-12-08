@@ -1,10 +1,17 @@
-from dataclasses import dataclass
 from typing import Mapping, Sequence
 
-from .facet_lexicon import LexicalFacets, placement_zh
 from .query_planner import QueryPlan
 
-FACET_VERSION = "clip-facets-v1"
+FACET_VERSION = "clip-facets-v2"
+
+PLACEMENT_ZH = {
+    "floor": ("地面", "落地"),
+    "wall": ("墙面", "贴墙", "挂墙"),
+    "hanging": ("悬挂", "吊挂"),
+    "ceiling": ("天花板",),
+    "ui": ("按钮", "图标", "界面"),
+    "background": ("背景", "场景"),
+}
 
 FACET_PROMPTS: dict[str, dict[str, tuple[str, ...]]] = {
     "placement": {
@@ -79,8 +86,8 @@ def select_labels(
 def classify_facets(
     image_vector: Sequence[float],
     vectors: Mapping[str, Mapping[str, Sequence[float]]],
-    lexical: LexicalFacets | None = None,
 ) -> dict:
+    """只用图像向量做零样本分类，不使用文件名/路径词法先验。"""
     facets: dict = {"version": FACET_VERSION}
     for group, label_vectors in vectors.items():
         labels, scores = select_labels(image_vector, label_vectors)
@@ -89,19 +96,17 @@ def classify_facets(
             facets[f"{group}_scores"] = {
                 label: round(score, 4) for label, score in scores.items()
             }
-    if lexical is not None and lexical.matched:
-        facets["source"] = "lexicon"
-        facets["lexicon"] = lexical.matched
-        if lexical.category:
-            facets["category"] = list(lexical.category)
-        if lexical.placement:
-            facets["placement"] = list(lexical.placement)
-        else:
-            facets.pop("placement", None)
     placements = tuple(facets.get("placement", []))
     if placements:
         facets["placement_zh"] = placement_zh(placements)
     return facets
+
+
+def placement_zh(placements: Sequence[str]) -> list[str]:
+    terms: list[str] = []
+    for placement in placements:
+        terms.extend(PLACEMENT_ZH.get(placement, ()))
+    return list(dict.fromkeys(terms))
 
 
 def facet_boost(meta: Mapping, plan: QueryPlan | None) -> float:
@@ -109,6 +114,9 @@ def facet_boost(meta: Mapping, plan: QueryPlan | None) -> float:
         return 0.0
     facets = meta.get("facets") if isinstance(meta, Mapping) else None
     if not isinstance(facets, Mapping):
+        return 0.0
+    # 旧版 facet 由文件名/路径词法先验生成，属于不可信来源，直接忽略。
+    if facets.get("source") == "lexicon":
         return 0.0
     boost = 0.0
     placements = set(facets.get("placement", []))

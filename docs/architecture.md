@@ -36,6 +36,7 @@ React renderer ─── HTTP + SSE ──> 127.0.0.1:<random>
 - **LanceDB**：`assets` 表存图像向量；`captions` 表存 VLM caption 文本向量；标量过滤均下推到 LanceDB。
 - **Spine 元数据**：只认 atlas 里显式的 `pma` 声明；没有声明时统一按非预乘处理，不读取 Cocos meta、也不做像素推断。详情页可手动切换。
 - **Spine 缩略图**：Canvas 渲染使用三角形路径，覆盖 `MeshAttachment`；选帧为空时遍历全部动画与皮肤，避免大量空白卡片。
+- **文本字段**：索引期 caption 只保留素材类型与 Spine 结构名（动画/皮肤/插槽），**不拼文件名、目录名**；语义描述完全交给 VLM。文件名/路径只用于展示与定位，不参与召回。
 - **一致性**：先写预览文件 → 单事务写 SQLite → 写 LanceDB。LanceDB 失败则回滚 SQLite 行；崩溃后的恢复依赖下次启动的增量扫描与 `embedding_version IS NULL` 补算。
 
 ## 4. 索引数据流
@@ -57,7 +58,7 @@ workspace → discover_workspace（分类/Spine 聚合/排除规则/跳过符号
 
 ## 5. 检索数据流
 
-- 文本：CLIP 文本编码 → LanceDB 图像表召回 → SQLite 水合 → 关键词命中加成/补充（名称命中优先，命中词长度加权） → 排序分页。关键词由文本归一化生成（中文拼音全拼/整串 + 字符 bigram/trigram），不再维护手写同义词表；LIKE 同时匹配 VLM 生成的 caption 与标签。
+- 文本：CLIP 文本编码 → LanceDB 图像表召回 → SQLite 水合 → 关键词命中加成/补充（命中词长度加权） → 排序分页。关键词由文本归一化生成（中文拼音全拼/整串 + 字符 bigram/trigram），并只匹配 VLM caption；**文件名与路径不参与召回**。不再维护手写同义词表。
 - 图片：搜索框直接粘贴剪贴板图片上传编码进内存缓存 → 图像向量检索；图文同时存在时 `0.65 * image + 0.35 * text`（“图文并重”为 0.5/0.5）。
 - 空查询：SQLite 按 `indexed_at DESC` 分页浏览。
 - 类型切换（全部 / 图片 / APNG / Spine）只过滤检索结果，不改变索引；普通搜索把 `kind` 下推到 LanceDB，相似搜索从同一组 filters 读取。
@@ -67,11 +68,13 @@ workspace → discover_workspace（分类/Spine 聚合/排除规则/跳过符号
 
 - 可选离线标注：Qwen2.5-VL-3B-Instruct GGUF + llama.cpp，模型由设置页按需下载（约 2.7GB）。
 - VLM 只在后台离线标注，不参与在线搜索；资产入队条件是 `status=ready` 且 `vlm_version` 为空/过期。
-- 输入优先使用 Spine 渲染图、APNG 中间帧、图片原图；统一压到 896px 并铺白底。
+- 输入优先使用 Spine 渲染图、APNG 最佳帧、图片原图；统一裁掉透明边、铺浅灰底、放进 896px 正方形画布，小图会被放大（本库 846 个图片小于 256px）。APNG 取不透明像素最多的帧，而不是固定中间帧。
+- 标注提示词只提供素材自身的结构名（动画名），**不提供文件名/目录名**；类别/风格输出会被约束到固定词表，过滤“未知/none”等噪声。
 - 输出结构化 JSON（主体、类别、摆放、可供性、风格、颜色、场景、视角、caption、tags、confidence），写入 `meta.vlm` 和 `caption`。
 - 置信度 ≥ 0.45 时把 placement/category/color/style 合并进 `meta.facets`，参与现有 facet 软加权；低置信度只保留 caption 关键词。
 - 标注任务可暂停/继续/停止；资源重新索引时旧标注会失效并重新排队。
 - 当前使用 caption 关键词与结构化 facet；caption 文本向量保留在独立 LanceDB `captions` 表，但搜索默认 `caption_mode=off`，benchmark 显示当前 caption 向量会污染排序，待质量门槛通过后再启用。
+- `caption_version` 迁移会一次性清理依赖文件名/目录名的旧 caption 与旧 VLM 标注；升级后需要重新标注。
 
 ### 网格悬停预览
 

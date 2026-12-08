@@ -12,7 +12,6 @@ from .vector_math import average_vectors, combine_vectors
 
 KEYWORD_LIMIT = 50
 KEYWORD_SCORE = 0.5
-KEYWORD_NAME_SCORE = 0.7
 KEYWORD_BOOST = 0.1
 KEYWORD_COUNT_BOOST = 0.015
 SEMANTIC_LIMIT = 200
@@ -124,9 +123,12 @@ def _keyword_match_weights(
     db: Database,
     request: SearchRequest,
     terms: Sequence[str] | None = None,
-    name_only: bool = False,
 ) -> dict[str, int]:
-    """按命中关键词的长度加权求和：越长的词越能区分资产，排名越靠前。"""
+    """按命中 caption 关键词的长度加权求和。
+
+    只匹配索引期/VLM 生成的语义 caption，不读取文件名或路径：
+    文件名命名不规范时不应成为召回依据。
+    """
     raw_terms = _raw_terms(request, terms)
     if not raw_terms:
         return {}
@@ -135,19 +137,10 @@ def _keyword_match_weights(
     params: list[str] = []
     for term in raw_terms:
         like = f"%{term}%"
-        weight = len(term)
-        if name_only:
-            case_clauses.append(
-                f"(CASE WHEN lower(a.display_name) like ? THEN {weight} ELSE 0 END)"
-            )
-            params.append(like)
-        else:
-            case_clauses.append(
-                f"(CASE WHEN (lower(a.display_name) like ?"
-                f" or lower(a.caption) like ?"
-                f" or lower(a.primary_path) like ?) THEN {weight} ELSE 0 END)"
-            )
-            params.extend((like, like, like))
+        case_clauses.append(
+            f"(CASE WHEN lower(a.caption) like ? THEN {len(term)} ELSE 0 END)"
+        )
+        params.append(like)
     sql = (
         "select a.id, ("
         + " + ".join(case_clauses)
@@ -291,11 +284,7 @@ def search_assets(
         else (request.query,)
     )
     # 按命中关键词的长度加权排序：匹配的词越长、越多，排名越靠前。
-    # 这解决了「雪人→xue/ren」时大量只命中 ren 的资产把 xueren 挤出候选的问题。
     keyword_weights = _keyword_match_weights(db, request, terms=keyword_terms)
-    name_weights = _keyword_match_weights(
-        db, request, terms=keyword_terms, name_only=True
-    )
     keyword_ids = sorted(
         keyword_weights, key=lambda asset_id: (-keyword_weights[asset_id], asset_id)
     )[:KEYWORD_LIMIT * 8]
@@ -307,9 +296,7 @@ def search_assets(
         card = cards[asset_id]
         boost = facet_boost(card.meta, plan) if request.use_facets else 0.0
         count_boost = KEYWORD_COUNT_BOOST * keyword_weights[asset_id]
-        base_score = (
-            KEYWORD_NAME_SCORE if name_weights.get(asset_id) else KEYWORD_SCORE
-        )
+        base_score = KEYWORD_SCORE
         if asset_id in scores:
             scores[asset_id] = min(
                 1.0,

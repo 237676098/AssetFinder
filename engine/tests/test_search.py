@@ -3,7 +3,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from assetfinder.app import create_app
-from assetfinder.core.assets_store import list_asset_cards
+from assetfinder.core.assets_store import list_asset_cards, set_asset_vlm
 from assetfinder.core.lancedb_store import VectorRow, VectorStore
 from assetfinder.core.workspaces import add_workspace, update_workspace
 from assetfinder.indexing.pipeline import IndexPipeline
@@ -78,6 +78,7 @@ def test_two_char_chinese_keyword_hits(settings, db, tmp_path, fake_embedder, ve
     cards, _ = list_asset_cards(db, kind="all", workspace_id=ws.id, only_ready=False, offset=0, limit=10)
     asset = cards[0]
     vector_store.upsert([VectorRow(asset.id, ws.id, "image", "ready", _basis(0))])
+    set_asset_vlm(db, asset.id, asset.meta, "木箱 道具", "test-vlm", 0.9)
     fake_embedder.default = _basis(1)
 
     page = search_assets(
@@ -154,9 +155,27 @@ def test_keyword_search_works_without_embedder(settings, db, tmp_path):
     pipeline = IndexPipeline(db, settings, lambda event_type, payload: None)
     ws = add_workspace(db, str(tree))
     pipeline.scan_workspace(ws.id)
+    cards, _ = list_asset_cards(
+        db, kind="all", workspace_id=ws.id, only_ready=False, offset=0, limit=10
+    )
+    set_asset_vlm(db, cards[0].id, cards[0].meta, "木箱 道具", "test-vlm", 0.9)
 
     page = search_assets(
         db, None, None, SearchRequest("木箱", None, 0.0, SearchFilters(), limit=10, offset=0)
     )
     assert page.semantic is False
-    assert page.items and "木箱" in page.items[0].display_name
+    assert page.items and page.items[0].id == cards[0].id
+
+
+def test_filename_does_not_affect_keyword_recall(settings, db, tmp_path):
+    tree = tmp_path / "filename_only"
+    tree.mkdir()
+    Image.new("RGB", (16, 16), "brown").save(tree / "木箱.png")
+    pipeline = IndexPipeline(db, settings, lambda event_type, payload: None)
+    ws = add_workspace(db, str(tree))
+    pipeline.scan_workspace(ws.id)
+
+    page = search_assets(
+        db, None, None, SearchRequest("木箱", None, 0.0, SearchFilters(), limit=10, offset=0)
+    )
+    assert page.items == []

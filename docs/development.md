@@ -65,6 +65,9 @@ pnpm --dir desktop build
 - Spine 落库使用骨架渲染图，不直接使用 atlas 合图；详情使用 Spine 3.8 Web Player 播放，多动画通过下拉切换。
 - 安装包不内置 753MB 的 CLIP 模型和约 2.7GB 的 VLM 模型；首次启动需在设置中下载，或手动放入数据目录。模型加载失败时语义检索、以图搜图或 VLM 标注关闭，扫描与浏览仍可用。
 - Spine 预乘只认 atlas 的 `pma` 声明；没有声明时统一按非预乘处理，不读取 Cocos meta、不做像素推断；详情可手动切换。
+- 文本召回不使用文件名/路径；未完成 VLM 标注的素材只能依赖 CLIP 视觉向量。VLM 覆盖率与标注质量决定文本检索上限。
+- `caption_version` 迁移会清理依赖文件名/目录名的旧 caption 和旧 VLM 标注；升级后需要在设置页重新标注。
+- benchmark 的 `expect` 目前以文件名 pattern 作为标注来源，只适合做回归；语义验收应改成人工/视觉确认的 asset id 真值。
 - 安装包包含 llama.cpp（MIT）Vulkan 运行时，但不含模型文件。
 - VLM 全库标注耗时取决于 GPU/CPU；CPU 可能数小时。标注期间可暂停，搜索仍可用。
 

@@ -1,5 +1,4 @@
 import logging
-import re
 import threading
 import time
 from dataclasses import dataclass, replace
@@ -71,15 +70,15 @@ class IndexStatus:
     total: int
 
 
-def _name_tokens(name: str) -> list[str]:
-    tokens: list[str] = []
-    for part in re.split(r"[^0-9A-Za-z一-鿿]+", name):
-        if not part:
-            continue
-        tokens.extend(
-            re.findall(r"[A-Z]+(?=[A-Z][a-z])|[A-Z]?[a-z]+|[0-9]+|[A-Z]+|[一-鿿]+", part)
-        )
-    return tokens
+def auto_caption(kind: str, meta: dict) -> str:
+    """不依赖文件名/目录名的索引期兜底 caption。
+
+    只保留素材类型和 Spine 结构名（动画/皮肤/插槽），语义描述交给 VLM。
+    """
+    pieces = [KIND_LABELS.get(kind, "素材")]
+    for key in ("animations", "skins", "slots"):
+        pieces.extend(str(item) for item in meta.get(key, []) if str(item).strip())
+    return " ".join(dict.fromkeys(piece for piece in pieces if piece))
 
 
 def _file_signature(stats: Sequence[FileStat]) -> list[tuple[str, int, float]]:
@@ -426,7 +425,7 @@ class IndexPipeline:
             display_name=discovered.display_name,
             status=status,
             fingerprint=fingerprint_files(stats),
-            caption=self._caption(workspace, discovered, meta),
+            caption=self._caption(discovered, meta),
             thumbnail_key=thumbnail_key,
             preview_key=preview_key,
             width=width,
@@ -446,17 +445,8 @@ class IndexPipeline:
         version = parse_skel_version(primary_path)
         return SpineMeta(version=version, animations=(), skins=(), slots=())
 
-    def _caption(self, workspace: Workspace, discovered: DiscoveredAsset, meta: dict) -> str:
-        pieces = [KIND_LABELS[discovered.kind], discovered.display_name]
-        pieces.extend(_name_tokens(discovered.display_name))
-        try:
-            relative = discovered.primary_path.parent.relative_to(workspace.path)
-            pieces.extend(part for part in relative.parts if part not in (".", ""))
-        except ValueError:
-            pass
-        for key in ("animations", "skins", "slots"):
-            pieces.extend(meta.get(key, []))
-        return " ".join(dict.fromkeys(piece for piece in pieces if piece))
+    def _caption(self, discovered: DiscoveredAsset, meta: dict) -> str:
+        return auto_caption(discovered.kind, meta)
 
     def _error_record(
         self,
@@ -481,7 +471,7 @@ class IndexPipeline:
             display_name=discovered.display_name,
             status="error",
             fingerprint=fingerprint,
-            caption=f"{KIND_LABELS[discovered.kind]} {discovered.display_name}",
+            caption=auto_caption(discovered.kind, {}),
             thumbnail_key=None,
             preview_key=None,
             width=None,

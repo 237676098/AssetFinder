@@ -22,6 +22,7 @@ from .core.db import Database
 from .core.events import EventBus
 from .core.settings_store import get_bool
 from .core.workspaces import list_workspaces
+from .indexing.migrate import migrate_no_name_caption
 from .indexing.pipeline import IndexPipeline
 from .indexing.runner import IndexRunner
 from .core.lancedb_store import VectorStore
@@ -42,6 +43,7 @@ async def lifespan(app: FastAPI):
     watcher = WorkspaceWatcher(runner)
     app.state.watcher = watcher
     database = app.state.database
+    migrate_no_name_caption(database, app.state.settings)
     workspace_list = list_workspaces(database)
     if get_bool(database, "auto_scan_on_start", True):
         for workspace in workspace_list:

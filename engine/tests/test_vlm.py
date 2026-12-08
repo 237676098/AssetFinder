@@ -1,6 +1,7 @@
 import json
 
 from fastapi.testclient import TestClient
+from PIL import Image, ImageDraw
 
 from assetfinder.app import create_app
 from assetfinder.core.assets_store import list_vlm_candidates, set_asset_vlm
@@ -15,8 +16,29 @@ from assetfinder.vlm.annotator import (
 )
 
 
+def test_prepare_image_upscales_small_assets():
+    image = Image.new("RGBA", (64, 40), (0, 0, 0, 0))
+    ImageDraw.Draw(image).rectangle((0, 0, 63, 39), fill=(220, 40, 40, 255))
+    prepared = annotator._prepare_image(image)
+    assert prepared.size == (annotator.MAX_IMAGE_SIZE, annotator.MAX_IMAGE_SIZE)
+    pixels = prepared.load()
+    min_x = min(
+        x
+        for y in range(0, prepared.height, 8)
+        for x in range(0, prepared.width, 8)
+        if pixels[x, y][0] > 180 and pixels[x, y][1] < 100
+    )
+    max_x = max(
+        x
+        for y in range(0, prepared.height, 8)
+        for x in range(0, prepared.width, 8)
+        if pixels[x, y][0] > 180 and pixels[x, y][1] < 100
+    )
+    assert max_x - min_x > 400
+
+
 def test_prompt_formats_and_normalizes_annotation():
-    assert "已知弱证据" in PROMPT.format(hints="hero.json")
+    assert "已知结构信息" in PROMPT.format(hints="hero.json")
     data = normalize_annotation(
         {
             "subject": "冰箱",
