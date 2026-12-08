@@ -18,7 +18,8 @@ extraResources:
       - render.mjs
       - package.json
       - vendor/**
-      - node_modules/**
+  - from: ../services/spine-render/node_modules
+    to: spine-render/node_modules
 win:
   target: nsis
   artifactName: ${productName}-${version}-setup.${ext}

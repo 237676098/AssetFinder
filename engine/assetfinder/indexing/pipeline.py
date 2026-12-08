@@ -41,7 +41,7 @@ from .thumbnails import (
 
 logger = logging.getLogger(__name__)
 
-INDEX_VERSION = "2026-12-05-spine-frame-2"
+INDEX_VERSION = "2026-12-08-spine-render-service"
 
 KIND_LABELS = {"image": "静态图片", "apng": "动态图", "spine": "Spine 动画"}
 

@@ -6,7 +6,7 @@ from fastapi.responses import FileResponse
 from ..core.assets_store import AssetNotFound, AssetRecord, get_asset
 from ..core.workspaces import get_workspace
 from ..search.service import SearchFilters, SearchRequest, search_assets
-from .search import card_json
+from .search import VALID_KINDS, card_json
 
 router = APIRouter()
 
@@ -142,10 +142,18 @@ def spine_file(
 def get_similar_assets(
     asset_id: str,
     request: Request,
+    kind: str = "all",
+    workspace_id: str | None = None,
+    only_ready: bool = False,
     limit: int = 100,
     offset: int = 0,
 ) -> dict:
     _asset_or_404(request, asset_id)
+    if kind not in VALID_KINDS:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "invalid_kind", "message": f"不支持的素材类型：{kind}"},
+        )
     vectors = getattr(request.app.state, "vectors", None)
     if vectors is None:
         raise HTTPException(
@@ -166,7 +174,11 @@ def get_similar_assets(
             query=None,
             image_vector=vector,
             text_weight=0.0,
-            filters=SearchFilters(),
+            filters=SearchFilters(
+                kind=kind,
+                workspace_id=workspace_id,
+                only_ready=only_ready,
+            ),
             limit=min(max(limit, 1), 200),
             offset=max(offset, 0),
         ),

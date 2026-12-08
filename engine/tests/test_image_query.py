@@ -109,6 +109,29 @@ def test_similar_asset_returns_page(settings, db, sample_tree, fake_embedder, ve
     assert response.json()["items"][0]["id"] == ids["a"]
 
 
+def test_similar_respects_filters(settings, db, sample_tree, fake_embedder, vector_store):
+    _, ids = _seed(settings, db, vector_store, sample_tree)
+    app = create_app(settings)
+    app.state.vectors = vector_store
+    app.state.embedder = fake_embedder
+    client = TestClient(app)
+
+    filtered = client.get(
+        f"/api/assets/{ids['a']}/similar",
+        params={"kind": "spine"},
+        headers={"X-AssetFinder-Token": settings.token},
+    )
+    assert filtered.status_code == 200
+    assert filtered.json()["items"] == []
+
+    invalid = client.get(
+        f"/api/assets/{ids['a']}/similar",
+        params={"kind": "video"},
+        headers={"X-AssetFinder-Token": settings.token},
+    )
+    assert invalid.status_code == 400
+
+
 def test_similar_without_vector_returns_409(settings, db, sample_tree, fake_embedder, vector_store):
     _, ids = _seed(settings, db, vector_store, sample_tree, with_b=False)
     app = create_app(settings)

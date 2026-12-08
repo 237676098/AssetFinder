@@ -57,6 +57,7 @@ workspace → discover_workspace（分类/Spine 聚合/排除规则/跳过符号
 - 文本：CLIP 文本编码 → LanceDB top 200 → SQLite 水合 → LIKE 命中加成/补充 → 排序分页。
 - 图片：上传图编码进内存缓存 → 图像向量检索；图文同时存在时 `0.65 * image + 0.35 * text`（“图文并重”为 0.5/0.5）。
 - 空查询：SQLite 按 `indexed_at DESC` 分页浏览。
+- 类型切换（全部 / 图片 / APNG / Spine）只过滤检索结果，不改变索引；普通搜索把 `kind` 下推到 LanceDB，相似搜索从同一组 filters 读取。
 - 已禁用 workspace 的资产永远不参与检索与总数。
 
 ### 网格悬停预览

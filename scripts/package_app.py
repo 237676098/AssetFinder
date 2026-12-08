@@ -26,6 +26,19 @@ def pyinstaller_binary() -> Path:
     return binary
 
 
+def torchvision_binaries() -> list[str]:
+    site_packages = next((ENGINE / ".venv").glob("Lib/site-packages"), None) or next(
+        (ENGINE / ".venv").glob("lib/python*/site-packages"), None
+    )
+    if site_packages is None:
+        raise SystemExit("缺少虚拟环境 site-packages，无法打包 torchvision 扩展")
+    args: list[str] = []
+    package = site_packages / "torchvision"
+    for path in sorted([*package.glob("*.pyd"), *package.glob("*.dll")]):
+        args += ["--add-binary", f"{path}{os.pathsep}torchvision"]
+    return args
+
+
 def build_engine() -> None:
     manifest = ENGINE / "assetfinder" / "models" / "model_manifest.json"
     run(
@@ -48,8 +61,7 @@ def build_engine() -> None:
             "uvicorn",
             "--collect-submodules",
             "watchdog",
-            "--collect-binaries",
-            "torchvision",
+            *torchvision_binaries(),
             "--add-data",
             f"{manifest}{os.pathsep}assetfinder/models",
             str(ENGINE / "packaging" / "engine_entry.py"),
@@ -62,6 +74,8 @@ def stage_node() -> None:
     node = shutil.which("node")
     if node is None:
         raise SystemExit("缺少 node，无法打包 Spine 渲染服务")
+    if not (ROOT / "services" / "spine-render" / "node_modules").is_dir():
+        raise SystemExit("缺少 Spine 渲染依赖，请先执行 npm --prefix services/spine-render install")
     target_dir = BUILD / "node"
     target_dir.mkdir(parents=True, exist_ok=True)
     shutil.copy2(node, target_dir / ("node.exe" if os.name == "nt" else "node"))

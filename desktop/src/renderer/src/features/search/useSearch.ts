@@ -22,12 +22,23 @@ async function fetchSearchPage(
 ): Promise<SearchPage> {
   const engine = window.assetfinder.engine;
   if (similarAssetId) {
+    const params: Record<string, string | number> = {
+      limit: 100,
+      offset,
+      kind: state.kind,
+    };
+    if (state.workspaceId) {
+      params.workspace_id = state.workspaceId;
+    }
+    if (state.onlyReady) {
+      params.only_ready = "true";
+    }
     const response = await fetch(
       buildApiUrl(
         engine.baseUrl,
         `/api/assets/${similarAssetId}/similar`,
         engine.token,
-        { limit: 100, offset },
+        params,
       ),
     );
     if (!response.ok) {
