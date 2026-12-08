@@ -34,7 +34,7 @@ def evaluate_page(page, expected_ids: set[str]) -> tuple[int | None, float, floa
     return None, 0.0, 0.0
 
 
-def evaluate(queries, db, vectors, embedder, caption_vectors, mode, expansions, facets, keyword_ngrams):
+def evaluate(queries, db, vectors, embedder, caption_vectors, mode, expansions, facets, keyword_ngrams, vector_expansions):
     ranks, hits, ndcgs, latencies, rows = [], [], [], [], []
     unresolved: list[str] = []
     for entry in queries:
@@ -52,6 +52,7 @@ def evaluate(queries, db, vectors, embedder, caption_vectors, mode, expansions, 
             use_expansions=expansions,
             use_facets=facets,
             use_keyword_ngrams=keyword_ngrams,
+            use_vector_expansions=vector_expansions,
         )
         started = time.perf_counter()
         page = search_assets(
@@ -110,22 +111,23 @@ def main() -> None:
     regression = json.loads(Path(args.regression).read_text(encoding="utf-8"))
 
     variants = {
-        "baseline": (None, "off", False, False, False),
-        "keyword": (None, "off", True, False, False),
-        "raw+facets": (None, "off", False, True, False),
-        "ngram+facets": (None, "off", False, True, True),
-        "image+facets": (None, "off", False, True, False),
-        "hybrid-rerank": (captions, "rerank", False, True, True),
-        "hybrid-full": (captions, "full", False, True, True),
+        "baseline": (None, "off", False, False, False, False),
+        "keyword": (None, "off", True, False, False, False),
+        "raw+facets": (None, "off", False, True, False, False),
+        "raw+facets+vexp": (None, "off", False, True, False, True),
+        "ngram+facets": (None, "off", False, True, True, False),
+        "image+facets": (None, "off", False, True, False, False),
+        "hybrid-rerank": (captions, "rerank", False, True, False, True),
+        "hybrid-full": (captions, "full", False, True, False, True),
     }
     report: dict[str, dict] = {}
-    for name, (store, mode, expansions, facets, keyword_ngrams) in variants.items():
+    for name, (store, mode, expansions, facets, keyword_ngrams, vector_expansions) in variants.items():
         report[name] = {
             "standard": evaluate(
-                standard, db, vectors, embedder, store, mode, expansions, facets, keyword_ngrams
+                standard, db, vectors, embedder, store, mode, expansions, facets, keyword_ngrams, vector_expansions
             ),
             "regression": evaluate(
-                regression, db, vectors, embedder, store, mode, expansions, facets, keyword_ngrams
+                regression, db, vectors, embedder, store, mode, expansions, facets, keyword_ngrams, vector_expansions
             ),
         }
 

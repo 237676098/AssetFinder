@@ -39,6 +39,7 @@ class SearchRequest:
     use_expansions: bool = True
     use_facets: bool = True
     use_keyword_ngrams: bool = True
+    use_vector_expansions: bool = False
 
 
 @dataclass(frozen=True)
@@ -172,7 +173,9 @@ def _query_vector(
     text_vector = None
     if request.query:
         texts = [request.query]
-        if plan is not None and request.use_expansions:
+        if plan is not None and (
+            request.use_expansions or request.use_vector_expansions
+        ):
             texts.extend(plan.expansions)
         vectors = [embedder.encode_text(text) for text in texts]
         if len(vectors) == 1:
