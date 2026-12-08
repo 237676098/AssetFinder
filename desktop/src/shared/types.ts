@@ -63,6 +63,7 @@ export interface AssetMeta {
   frames?: number;
   duration_ms?: number;
   loops?: number;
+  premultiplied_alpha?: boolean | null;
   incomplete_reasons?: string[];
 }
 

@@ -26,17 +26,21 @@ function pageNames(atlasText) {
   return names;
 }
 
-async function loadSkeletonData(jsonPath, atlasPath) {
+async function loadSkeletonData(jsonPath, atlasPath, premultipliedAlpha) {
   const [rawAtlasText, jsonText] = await Promise.all([
     readFile(atlasPath, "utf8"),
     readFile(jsonPath, "utf8"),
   ]);
-  const atlasText = rawAtlasText.startsWith("\n")
-    ? rawAtlasText
-    : `\n${rawAtlasText}`;
+  const atlasText = (
+    rawAtlasText.startsWith("\n") ? rawAtlasText : `\n${rawAtlasText}`
+  ).replace(/^[ \t]*(?:pma|scale)\s*:[^\r\n]*(?:\r?\n)?/gim, "");
   const images = new Map();
   for (const pageName of pageNames(atlasText)) {
-    images.set(pageName, await loadImage(join(dirname(atlasPath), pageName)));
+    let image = await loadImage(join(dirname(atlasPath), pageName));
+    if (premultipliedAlpha) {
+      image = straightenAlpha(image);
+    }
+    images.set(pageName, image);
   }
   const atlas = new spine.TextureAtlas(atlasText, (pageName) => {
     const image = images.get(pageName);
@@ -48,6 +52,28 @@ async function loadSkeletonData(jsonPath, atlasPath) {
   return new spine.SkeletonJson(
     new spine.AtlasAttachmentLoader(atlas),
   ).readSkeletonData(JSON.parse(jsonText));
+}
+
+function straightenAlpha(image) {
+  const canvas = createCanvas(image.width, image.height);
+  const context = canvas.getContext("2d");
+  context.drawImage(image, 0, 0);
+  const pixels = context.getImageData(0, 0, image.width, image.height);
+  const data = pixels.data;
+  for (let offset = 0; offset < data.length; offset += 4) {
+    const alpha = data[offset + 3];
+    if (alpha === 0 || alpha === 255) {
+      continue;
+    }
+    for (let channel = 0; channel < 3; channel++) {
+      data[offset + channel] = Math.min(
+        255,
+        Math.round((data[offset + channel] * 255) / alpha),
+      );
+    }
+  }
+  context.putImageData(pixels, 0, 0);
+  return canvas;
 }
 
 function createSkeleton(data) {
@@ -162,8 +188,9 @@ export async function renderSpine({
   size = 512,
   animation = null,
   time = null,
+  premultipliedAlpha = false,
 }) {
-  const data = await loadSkeletonData(jsonPath, atlasPath);
+  const data = await loadSkeletonData(jsonPath, atlasPath, premultipliedAlpha);
   const frames = candidateFrames(data, animation, time);
   let best = null;
   for (const frame of frames) {

@@ -47,14 +47,17 @@ function SpineHoverPreview({ card, onReady }: HoverPreviewProps) {
     let cancelled = false;
     const engine = window.assetfinder.engine;
     const urls = spineFileUrls(engine, card);
-    const animations = ((card.meta as AssetMeta).animations ?? []).filter(Boolean);
+    const meta = card.meta as AssetMeta;
+    const animations = (meta.animations ?? []).filter(Boolean);
     const animation = preferredSpineAnimation(animations);
+    const premultipliedAlpha = meta.premultiplied_alpha ?? true;
     const config: Record<string, unknown> = {
       atlasUrl: urls.atlasUrl,
       animation,
       showControls: false,
       alpha: true,
       backgroundColor: "#00000000",
+      premultipliedAlpha,
       success: (player: SpinePlayerLike) => {
         if (cancelled) {
           stopSpinePlayer(player);

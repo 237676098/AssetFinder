@@ -33,6 +33,7 @@ React renderer ─── HTTP + SSE ──> 127.0.0.1:<random>
 
 - **SQLite**：资产元数据、workspace 配置、文件级指纹、检索关键词与浏览分页。关键词匹配用 `LIKE`（数万条规模足够快，且规避中文 trigram 两字词问题）。
 - **LanceDB**：仅存 `asset_id/workspace_id/kind/status/vector`，cosine 检索；标量过滤下推到 LanceDB。
+- **Spine 元数据**：索引时解析 atlas 的 `pma` 声明，或根据贴图半透明像素推断 `premultiplied_alpha`，供 Web Player 选择正确的混合模式。
 - **一致性**：先写预览文件 → 单事务写 SQLite → 写 LanceDB。LanceDB 失败则回滚 SQLite 行；崩溃后的恢复依赖下次启动的增量扫描与 `embedding_version IS NULL` 补算。
 
 ## 4. 索引数据流
@@ -55,7 +56,7 @@ workspace → discover_workspace（分类/Spine 聚合/排除规则/跳过符号
 ## 5. 检索数据流
 
 - 文本：CLIP 文本编码 → LanceDB top 200 → SQLite 水合 → LIKE 命中加成/补充 → 排序分页。
-- 图片：上传图编码进内存缓存 → 图像向量检索；图文同时存在时 `0.65 * image + 0.35 * text`（“图文并重”为 0.5/0.5）。
+- 图片：搜索框直接粘贴剪贴板图片上传编码进内存缓存 → 图像向量检索；图文同时存在时 `0.65 * image + 0.35 * text`（“图文并重”为 0.5/0.5）。
 - 空查询：SQLite 按 `indexed_at DESC` 分页浏览。
 - 类型切换（全部 / 图片 / APNG / Spine）只过滤检索结果，不改变索引；普通搜索把 `kind` 下推到 LanceDB，相似搜索从同一组 filters 读取。
 - 已禁用 workspace 的资产永远不参与检索与总数。
@@ -65,6 +66,7 @@ workspace → discover_workspace（分类/Spine 聚合/排除规则/跳过符号
 - 网格默认只加载静态 WebP 缩略图，并用 `contain` 完整显示素材；APNG / Spine 卡片悬停 300ms 后按需加载动画，移开立即卸载。
 - APNG 缩略图取中间帧；悬停时直接播放原始 APNG。Spine 复用内嵌 3.8 播放器，同一时刻只保留一个预览实例，离开时停止渲染并释放 WebGL 上下文。
 - Spine 播放器不写死 viewport，按动画实际包围盒自动缩放，避免大尺寸或偏移的骨架显示不全。
+- Spine 默认使用索引推断的 `premultiplied_alpha`；详情页提供“预乘 Alpha”开关，遇到发亮/发暗异常可手动切换。
 - 实测（3528 素材、266×150 卡片）：悬停后合计约 350ms 出现动画（含 300ms 防误触延迟），热加载 14ms，悬停播放 57fps、无超过 50ms 的长任务。
 
 ## 6. 错误处理

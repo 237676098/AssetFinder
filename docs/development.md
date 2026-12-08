@@ -88,7 +88,7 @@ uv run --project engine python scripts/make_samples.py "$TEMP/assetfinder-sample
 pnpm --dir desktop dev
 ```
 
-在界面中添加生成的 `样例` 目录，依次验证：索引进度、关键词“木箱”、APNG 单帧缩略图与悬停动画、Spine 动画名与悬停播放、详情预览与定位、以图搜图、删除目录不删源文件、重启增量扫描、断网检索。
+在界面中添加生成的 `样例` 目录，依次验证：索引进度、关键词“木箱”、APNG 单帧缩略图与悬停动画、Spine 动画名与悬停播放、Spine 预乘 Alpha 开关、详情预览与定位、搜索框粘贴图片、删除目录不删源文件、重启增量扫描、断网检索。
 
 只有 Electron 壳的构建命令是 `pnpm --dir desktop build`；完整安装包使用第 7 节的 `scripts/package_app.py`。
 

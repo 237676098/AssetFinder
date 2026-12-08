@@ -64,13 +64,9 @@ export function App() {
       .then(setWorkspaces);
   }, [dataVersion]);
 
-  const onPickImage = async () => {
-    const file = await window.assetfinder.pickImage();
-    if (!file) {
-      return;
-    }
+  const onPasteImage = async (file: File) => {
     const form = new FormData();
-    form.append("file", new File([file.data], file.name));
+    form.append("file", file, file.name || "clipboard.png");
     const response = await fetch(
       buildApiUrl(engine.baseUrl, "/api/search/image", engine.token),
       {
@@ -127,15 +123,6 @@ export function App() {
       <Layout>
         <Layout.Sider width={280} theme="light" style={{ padding: 12 }}>
           <Space direction="vertical" size={16} style={{ width: "100%" }}>
-            <FilterBar
-              kind={kind}
-              onKindChange={setKind}
-              workspaceId={workspaceId}
-              onWorkspaceChange={setWorkspaceId}
-              onlyReady={onlyReady}
-              onOnlyReadyChange={setOnlyReady}
-              workspaces={workspaces}
-            />
             <WorkspacePanel refreshToken={dataVersion} />
           </Space>
         </Layout.Sider>
@@ -149,9 +136,18 @@ export function App() {
               setSimilarAssetId(null);
             }}
             onSubmit={setQuery}
-            onPickImage={onPickImage}
+            onPasteImage={(file) => void onPasteImage(file)}
             semantic={search.semantic}
             total={search.total}
+          />
+          <FilterBar
+            kind={kind}
+            onKindChange={setKind}
+            workspaceId={workspaceId}
+            onWorkspaceChange={setWorkspaceId}
+            onlyReady={onlyReady}
+            onOnlyReadyChange={setOnlyReady}
+            workspaces={workspaces}
           />
           {imageQuery ? (
             <ImageQueryChip

@@ -20,7 +20,6 @@ it("switches animation through the dropdown", async () => {
     engine: { baseUrl: "http://127.0.0.1:9000", token: "t" },
     platform: "win32",
     pickFolder: async () => null,
-    pickImage: async () => null,
     revealPath: async () => undefined,
   };
   (window as unknown as { spine: unknown }).spine = {

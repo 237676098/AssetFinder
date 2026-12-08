@@ -50,6 +50,7 @@ class SpineRenderer:
         size: int = 512,
         animation: str | None = None,
         time: float | None = None,
+        premultiplied_alpha: bool | None = None,
     ) -> dict:
         request = {
             "id": uuid.uuid4().hex,
@@ -59,6 +60,7 @@ class SpineRenderer:
             "size": size,
             "animation": animation,
             "time": time,
+            "premultipliedAlpha": premultiplied_alpha,
         }
         with self._lock:
             process = self._ensure_process()

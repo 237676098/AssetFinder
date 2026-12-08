@@ -20,6 +20,7 @@ class AtlasPage:
     name: str
     width: int
     height: int
+    premultiplied: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -113,6 +114,7 @@ def parse_atlas(path: Path) -> AtlasData:
     lines = Path(path).read_text(encoding="utf-8").splitlines()
     page_names: list[str] = []
     page_sizes: dict[str, tuple[int, int]] = {}
+    page_alpha: dict[str, bool] = {}
     regions: list[AtlasRegion] = []
     current_page: str | None = None
     region_name: str | None = None
@@ -155,6 +157,8 @@ def parse_atlas(path: Path) -> AtlasData:
             if key.strip() in HEADER_KEYS and current_page is not None:
                 if key.strip() == "size":
                     page_sizes[current_page] = _pair(value)
+                elif key.strip() == "pma":
+                    page_alpha[current_page] = value.strip().lower() == "true"
                 continue
 
         flush_region()
@@ -164,10 +168,54 @@ def parse_atlas(path: Path) -> AtlasData:
     flush_region()
 
     pages = tuple(
-        AtlasPage(name=name, width=page_sizes.get(name, (0, 0))[0], height=page_sizes.get(name, (0, 0))[1])
+        AtlasPage(
+            name=name,
+            width=page_sizes.get(name, (0, 0))[0],
+            height=page_sizes.get(name, (0, 0))[1],
+            premultiplied=page_alpha.get(name),
+        )
         for name in page_names
     )
     return AtlasData(pages=pages, regions=tuple(regions))
+
+
+def runtime_atlas_text(text: str) -> str:
+    """Drop page headers the 3.8 runtimes cannot parse themselves."""
+    kept = []
+    for line in text.splitlines():
+        stripped = line.strip().lower()
+        if not line[:1].isspace() and (stripped.startswith("pma:") or stripped.startswith("scale:")):
+            continue
+        kept.append(line)
+    return "\n".join(kept)
+
+
+def detect_premultiplied_alpha(atlas: AtlasData, base_dir: Path) -> bool | None:
+    declared = {page.premultiplied for page in atlas.pages if page.premultiplied is not None}
+    if declared:
+        return True in declared
+
+    semi = 0
+    opaque_over = 0
+    for page in atlas.pages[:2]:
+        path = (base_dir / page.name).resolve()
+        try:
+            with Image.open(path) as image:
+                image = image.convert("RGBA")
+                image.thumbnail((192, 192))
+                pixels = image.tobytes()
+        except OSError:
+            continue
+        for offset in range(0, len(pixels), 4):
+            alpha = pixels[offset + 3]
+            if alpha <= 2 or alpha >= 253:
+                continue
+            semi += 1
+            if max(pixels[offset], pixels[offset + 1], pixels[offset + 2]) > alpha + 2:
+                opaque_over += 1
+    if semi < 200:
+        return None
+    return opaque_over / semi < 0.02
 
 
 def crop_region(page_image: Image.Image, region: AtlasRegion) -> Image.Image:

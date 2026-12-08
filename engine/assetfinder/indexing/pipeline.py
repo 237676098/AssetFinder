@@ -27,7 +27,13 @@ from ..search.embedder import EMBEDDING_VERSION
 from .apng import read_apng_meta
 from .fingerprint import asset_id, file_stats, fingerprint_files
 from .scanner import DiscoveredAsset, discover_workspace
-from .spine import SpineMeta, parse_atlas, parse_skel_version, parse_spine_json
+from .spine import (
+    SpineMeta,
+    detect_premultiplied_alpha,
+    parse_atlas,
+    parse_skel_version,
+    parse_spine_json,
+)
 from ..spine_render import SpineRenderer, SpineRenderError
 from .thumbnails import (
     PreviewError,
@@ -41,7 +47,7 @@ from .thumbnails import (
 
 logger = logging.getLogger(__name__)
 
-INDEX_VERSION = "2026-12-08-spine-render-service"
+INDEX_VERSION = "2026-12-08-spine-pma"
 
 KIND_LABELS = {"image": "静态图片", "apng": "动态图", "spine": "Spine 动画"}
 
@@ -364,6 +370,11 @@ class IndexPipeline:
                     status = "incomplete"
                     meta["incomplete_reasons"].append("图集无可用 region")
 
+                if atlas is not None:
+                    meta["premultiplied_alpha"] = detect_premultiplied_alpha(
+                        atlas, atlas_path.parent
+                    )
+
             if status == "ready" and atlas_path is not None:
                 render_path = self._settings.renders_dir / f"{asset_id_}.png"
                 try:
@@ -372,6 +383,7 @@ class IndexPipeline:
                         atlas_path=atlas_path,
                         out_path=render_path,
                         size=512,
+                        premultiplied_alpha=meta.get("premultiplied_alpha") is True,
                     )
                     meta["render_path"] = str(render_path)
                     meta["render_animation"] = render.get("animation")

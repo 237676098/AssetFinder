@@ -37,7 +37,7 @@ export function AssetDetailDrawer({ assetId, onClose, onSimilar }: Props) {
       {detail && (
         <Flex vertical gap={16}>
           {detail.kind === "spine" ? (
-            <SpinePlayer asset={detail} />
+            <SpinePlayer key={detail.id} asset={detail} />
           ) : previewUrl ? (
             <img
               src={previewUrl}

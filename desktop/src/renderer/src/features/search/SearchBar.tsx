@@ -1,11 +1,12 @@
-import { PictureOutlined, SearchOutlined } from "@ant-design/icons";
-import { Button, Flex, Input, Tag, Typography } from "antd";
+import { SearchOutlined } from "@ant-design/icons";
+import { Flex, Input, Tag, Typography } from "antd";
+import type { ClipboardEvent } from "react";
 
 interface Props {
   value: string;
   onChange: (value: string) => void;
   onSubmit: (value: string) => void;
-  onPickImage: () => void;
+  onPasteImage: (file: File) => void;
   semantic: boolean;
   total: number;
 }
@@ -14,29 +15,40 @@ export function SearchBar({
   value,
   onChange,
   onSubmit,
-  onPickImage,
+  onPasteImage,
   semantic,
   total,
 }: Props) {
+  const handlePaste = (event: ClipboardEvent<HTMLInputElement>) => {
+    const items = Array.from(event.clipboardData.items);
+    const file =
+      event.clipboardData.files[0] ??
+      items
+        .find((item) => item.kind === "file" && item.type.startsWith("image/"))
+        ?.getAsFile();
+    if (!file || !file.type.startsWith("image/")) {
+      return;
+    }
+    event.preventDefault();
+    onPasteImage(file);
+  };
+
   return (
     <Flex vertical gap={6} style={{ width: "100%" }}>
-      <Flex gap={8} align="center">
-        <Input
-          size="large"
-          allowClear
-          prefix={<SearchOutlined />}
-          placeholder="描述你想要的素材，如：可以贴到墙上的东西、发光的按钮"
-          value={value}
-          onChange={(event) => onChange(event.target.value)}
-          onPressEnter={() => onSubmit(value)}
-        />
-        <Button size="large" icon={<PictureOutlined />} onClick={onPickImage}>
-          以图搜图
-        </Button>
-      </Flex>
-      <Flex gap={8} align="center">
+      <Input
+        size="large"
+        allowClear
+        prefix={<SearchOutlined />}
+        placeholder="描述你想要的素材，或直接粘贴图片搜索"
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        onPressEnter={() => onSubmit(value)}
+        onPaste={handlePaste}
+      />
+      <Flex gap={8} align="center" wrap>
         <Typography.Text type="secondary">共 {total} 个结果</Typography.Text>
         {semantic ? <Tag color="blue">语义匹配</Tag> : null}
+        <Typography.Text type="secondary">支持 Ctrl+V 粘贴图片搜索</Typography.Text>
       </Flex>
     </Flex>
   );

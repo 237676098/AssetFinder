@@ -30,7 +30,8 @@ export function FilterBar({
   workspaces,
 }: Props) {
   return (
-    <Space wrap size={12}>
+    <Space wrap size={12} align="center">
+      <Typography.Text type="secondary">结果筛选</Typography.Text>
       <Segmented
         options={KIND_OPTIONS}
         value={kind}

@@ -5,6 +5,7 @@
   "type": "module",
   "description": "Offline Spine 3.8 skeleton renderer for AssetFinder indexing",
   "scripts": {
+    "test": "node test/smoke.mjs && node test/premultiplied.mjs",
     "smoke": "node test/smoke.mjs",
     "serve": "node server.mjs"
   },

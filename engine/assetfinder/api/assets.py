@@ -1,10 +1,11 @@
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, PlainTextResponse
 
 from ..core.assets_store import AssetNotFound, AssetRecord, get_asset
 from ..core.workspaces import get_workspace
+from ..indexing.spine import runtime_atlas_text
 from ..search.service import SearchFilters, SearchRequest, search_assets
 from .search import VALID_KINDS, card_json
 
@@ -118,12 +119,12 @@ def spine_skeleton(asset_id: str, token: str, request: Request) -> FileResponse:
 
 
 @router.get("/api/assets/{asset_id}/spine/{token}/atlas")
-def spine_atlas(asset_id: str, token: str, request: Request) -> FileResponse:
+def spine_atlas(asset_id: str, token: str, request: Request) -> PlainTextResponse:
     asset = _asset_or_404(request, asset_id)
     atlas = _atlas_of(asset)
     if atlas is None or not atlas.is_file():
         raise _not_found(asset_id)
-    return FileResponse(atlas, media_type="text/plain")
+    return PlainTextResponse(runtime_atlas_text(atlas.read_text(encoding="utf-8")))
 
 
 @router.get("/api/assets/{asset_id}/spine/{token}/{file_path:path}")

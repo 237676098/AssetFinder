@@ -1,4 +1,4 @@
-import { Alert, Flex, Select, Typography } from "antd";
+import { Alert, Flex, Select, Switch, Tooltip, Typography } from "antd";
 import { useEffect, useRef, useState } from "react";
 
 import {
@@ -16,12 +16,17 @@ export function SpinePlayer({ asset }: Props) {
   const meta = asset.meta as AssetMeta;
   const animations = (meta.animations ?? []).filter(Boolean);
   const [animation, setAnimation] = useState(preferredSpineAnimation(animations) ?? "");
+  const [premultiplied, setPremultiplied] = useState(meta.premultiplied_alpha ?? true);
   const [error, setError] = useState<string | null>(null);
   const playerRef = useRef<SpinePlayerLike | null>(null);
+  const animationRef = useRef(animation);
   const containerId = `spine-player-${asset.id}`;
 
   useEffect(() => {
-    const first = preferredSpineAnimation(animations) ?? "";
+    const first = animations.includes(animationRef.current)
+      ? animationRef.current
+      : preferredSpineAnimation(animations) ?? "";
+    animationRef.current = first;
     setAnimation(first);
     const container = document.getElementById(containerId);
     if (!container) {
@@ -40,6 +45,7 @@ export function SpinePlayer({ asset }: Props) {
       showControls: false,
       alpha: true,
       backgroundColor: "#00000000",
+      premultipliedAlpha: premultiplied,
       success: (player: SpinePlayerLike) => {
         if (cancelled) {
           stopSpinePlayer(player);
@@ -66,9 +72,10 @@ export function SpinePlayer({ asset }: Props) {
       playerRef.current = null;
       container.innerHTML = "";
     };
-  }, [asset.id]);
+  }, [asset.id, premultiplied]);
 
   const changeAnimation = (value: string) => {
+    animationRef.current = value;
     setAnimation(value);
     playerRef.current?.setAnimation(value, true);
     playerRef.current?.play();
@@ -76,18 +83,30 @@ export function SpinePlayer({ asset }: Props) {
 
   return (
     <Flex vertical gap={8}>
-      <Flex justify="space-between" align="center">
-        <Typography.Text type="secondary">Spine 动画</Typography.Text>
-        {animations.length > 1 ? (
-          <Select
+      <Flex justify="space-between" align="center" gap={12} wrap>
+        <Flex align="center" gap={8}>
+          <Typography.Text type="secondary">Spine 动画</Typography.Text>
+          {animations.length > 1 ? (
+            <Select
+              size="small"
+              value={animation}
+              onChange={changeAnimation}
+              options={animations.map((name) => ({ label: name, value: name }))}
+            />
+          ) : (
+            <Typography.Text>{animation || "无动画"}</Typography.Text>
+          )}
+        </Flex>
+        <Flex align="center" gap={6}>
+          <Tooltip title="贴图带预乘 Alpha 时开启；发亮或发暗异常时切换">
+            <Typography.Text type="secondary">预乘 Alpha</Typography.Text>
+          </Tooltip>
+          <Switch
             size="small"
-            value={animation}
-            onChange={changeAnimation}
-            options={animations.map((name) => ({ label: name, value: name }))}
+            checked={premultiplied}
+            onChange={setPremultiplied}
           />
-        ) : (
-          <Typography.Text>{animation || "无动画"}</Typography.Text>
-        )}
+        </Flex>
       </Flex>
       <div
         id={containerId}
