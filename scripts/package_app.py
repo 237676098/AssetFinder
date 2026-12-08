@@ -70,6 +70,8 @@ def build_engine() -> None:
             "uvicorn",
             "--collect-submodules",
             "watchdog",
+            "--collect-submodules",
+            "pypinyin",
             *torchvision_binaries(),
             "--add-data",
             f"{manifest}{os.pathsep}assetfinder/models",
