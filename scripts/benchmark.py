@@ -16,6 +16,7 @@ def main() -> None:
         engine_python = ROOT / "engine" / ".venv" / "bin" / "python"
     run([str(engine_python), "scripts/benchmark_search.py"])
     run([str(engine_python), "scripts/benchmark_render.py", "--rerender-blanks"])
+    run([str(engine_python), "scripts/benchmark_caption_retrieval.py"])
     print("\nbenchmark 全部通过")
 
 

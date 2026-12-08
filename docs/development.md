@@ -108,7 +108,8 @@ ASSETFINDER_DATA_DIR="$APPDATA/assetfinder-desktop" \
 
 - `benchmark_search.py`：28 条常规查询 + 4 条人工回归查询（小鸟、挂墙装饰、闹钟、雪人）。通过条件：回归集 hit@10 ≥ 0.75、MRR ≥ 0.40；应用实际使用的 `image+facets` 变体常规 hit@10 不得比 baseline 低 0.02，平均延迟 ≤ 1000ms。
 - `benchmark_render.py --rerender-blanks`：统计 ready Spine 的空白缩略图（alpha=0）和“不完整代表帧”（`render_alpha / render_max_alpha < 0.5`）。通过条件：空白率 ≤ 1%，不完整率 ≤ 5%。`render_alpha`/`render_max_alpha` 由渲染器在选帧时写入，避免重复逐帧渲染。
-- 结果写入 `evaluation/latest-search-benchmark.json` 与 `evaluation/latest-render-benchmark.json`（已 gitignore）。
+- `benchmark_caption_retrieval.py`：程序化 self-retrieval——用 VLM 产出的 `subject` / `caption_zh` 直接做 CLIP 文本查询，统计同一资产能否被自己的语义召回。不依赖人工标注；命中率低说明“标注→图像向量”对齐不足或 CLIP 中文编码能力有限。
+- 结果写入 `evaluation/latest-search-benchmark.json`、`latest-render-benchmark.json` 与 `latest-caption-benchmark.json`（已 gitignore）。
 
 2026-12-08 实测：常规集 hit@10/MRR/nDCG = 0.786/0.762/0.768，回归集 1.000/1.000/1.000，平均检索 83ms；Spine 空白缩略图 4/845。
 
