@@ -98,11 +98,13 @@ class IndexPipeline:
         publish: Callable[[str, dict], None],
         vectors=None,
         embedder=None,
+        caption_vectors=None,
     ) -> None:
         self._db = db
         self._settings = settings
         self._publish = publish
         self._vectors = vectors
+        self._caption_vectors = caption_vectors
         self._embedder = embedder
         self._spine_renderer = SpineRenderer(settings.spine_render_service)
         self._pause_gate = threading.Event()
@@ -269,6 +271,10 @@ class IndexPipeline:
             deleted_ids = sorted(set(existing) - seen)
             if deleted_ids:
                 delete_assets(self._db, deleted_ids)
+                if self._vectors is not None:
+                    self._vectors.delete(deleted_ids)
+                if self._caption_vectors is not None:
+                    self._caption_vectors.delete(deleted_ids)
                 for deleted_id in deleted_ids:
                     self._remove_artifacts(deleted_id)
                 deleted = len(deleted_ids)
@@ -492,3 +498,5 @@ class IndexPipeline:
         (self._settings.thumbnails_dir / f"{asset_id_}.webp").unlink(missing_ok=True)
         (self._settings.previews_dir / f"{asset_id_}.png").unlink(missing_ok=True)
         (self._settings.renders_dir / f"{asset_id_}.png").unlink(missing_ok=True)
+        if self._caption_vectors is not None:
+            self._caption_vectors.delete([asset_id_])

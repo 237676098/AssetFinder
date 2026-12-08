@@ -32,6 +32,8 @@ CREATE TABLE IF NOT EXISTS assets (
     mtime REAL,
     meta TEXT NOT NULL DEFAULT '{}',
     embedding_version TEXT,
+    vlm_version TEXT,
+    vlm_confidence REAL,
     indexed_at REAL NOT NULL,
     error TEXT,
     FOREIGN KEY(workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE
@@ -66,6 +68,11 @@ class Database:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.connect() as conn:
             conn.executescript(SCHEMA)
+            columns = {row["name"] for row in conn.execute("pragma table_info(assets)")}
+            if "vlm_version" not in columns:
+                conn.execute("alter table assets add column vlm_version TEXT")
+            if "vlm_confidence" not in columns:
+                conn.execute("alter table assets add column vlm_confidence REAL")
 
     @contextmanager
     def connect(self) -> Iterator[sqlite3.Connection]:

@@ -61,6 +61,20 @@ export function AssetDetailDrawer({ assetId, onClose, onSimilar }: Props) {
             </Flex>
           ) : null}
 
+          {meta.vlm?.caption_zh ? (
+            <Flex vertical gap={6}>
+              <Typography.Text type="secondary">语义描述</Typography.Text>
+              <Typography.Paragraph style={{ marginBottom: 4 }}>
+                {meta.vlm.caption_zh}
+              </Typography.Paragraph>
+              <Flex gap={4} wrap>
+                {(meta.vlm.tags ?? []).slice(0, 12).map((name) => (
+                  <Tag key={name}>{name}</Tag>
+                ))}
+              </Flex>
+            </Flex>
+          ) : null}
+
           <Descriptions column={1} bordered size="small">
             <Descriptions.Item label="名称">{detail.display_name}</Descriptions.Item>
             <Descriptions.Item label="类型">{detail.kind}</Descriptions.Item>

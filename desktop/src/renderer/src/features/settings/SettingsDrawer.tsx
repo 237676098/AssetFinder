@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import type { Settings } from "../../../../shared/types";
 import { createApiClient } from "../../shared/apiClient";
 import { ModelPanel } from "../models/ModelPanel";
+import { VlmPanel } from "../vlm/VlmPanel";
 
 interface Props {
   open: boolean;
@@ -52,6 +53,9 @@ export function SettingsDrawer({ open, onClose }: Props) {
       <Divider />
       <Typography.Title level={5}>语义模型</Typography.Title>
       <ModelPanel />
+      <Divider />
+      <Typography.Title level={5}>视觉语义标注（VLM）</Typography.Title>
+      <VlmPanel />
     </Drawer>
   );
 }

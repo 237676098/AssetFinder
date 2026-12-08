@@ -5,7 +5,17 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 
-from .api import assets, events, index, models, search, session, settings as settings_api, workspaces
+from .api import (
+    assets,
+    events,
+    index,
+    models,
+    search,
+    session,
+    settings as settings_api,
+    vlm as vlm_api,
+    workspaces,
+)
 from .api.deps import get_token, is_authorized
 from .config import Settings
 from .core.db import Database
@@ -20,6 +30,8 @@ from .models.manager import ModelManager
 from .models.manifest import load_manifest
 from .search.embedder import ClipEmbedder
 from .search.image_query import ImageQueryCache
+from .vlm.manager import VlmManager
+from .vlm.runner import VlmRunner
 
 
 @asynccontextmanager
@@ -42,6 +54,8 @@ async def lifespan(app: FastAPI):
     finally:
         watcher.stop()
         runner.shutdown()
+        app.state.vlm_runner.stop()
+        app.state.vlm_manager.stop_runtime()
 
 
 def create_app(settings: Settings) -> FastAPI:
@@ -50,7 +64,14 @@ def create_app(settings: Settings) -> FastAPI:
     database.initialize()
     bus = EventBus()
     vectors = VectorStore(settings.lance_dir)
-    pipeline = IndexPipeline(database, settings, bus.publish, vectors=vectors)
+    caption_vectors = VectorStore(settings.lance_dir, table_name="captions")
+    pipeline = IndexPipeline(
+        database,
+        settings,
+        bus.publish,
+        vectors=vectors,
+        caption_vectors=caption_vectors,
+    )
     manager = ModelManager(
         settings,
         load_manifest(),
@@ -58,15 +79,27 @@ def create_app(settings: Settings) -> FastAPI:
         bus.publish,
     )
     manager.attach_pipeline(pipeline)
+    vlm_manager = VlmManager(settings, bus.publish)
+    vlm_runner = VlmRunner(
+        database,
+        settings,
+        vlm_manager,
+        bus.publish,
+        caption_vectors=caption_vectors,
+        embedder=manager.embedder,
+    )
     app.state.settings = settings
     app.state.database = database
     app.state.bus = bus
     app.state.pipeline = pipeline
     app.state.runner = IndexRunner(pipeline)
     app.state.vectors = vectors
+    app.state.caption_vectors = caption_vectors
     app.state.embedder = None
     app.state.image_cache = ImageQueryCache(settings.tmp_dir)
     app.state.model_manager = manager
+    app.state.vlm_manager = vlm_manager
+    app.state.vlm_runner = vlm_runner
     app.state.watcher = None
 
     @app.middleware("http")
@@ -89,6 +122,7 @@ def create_app(settings: Settings) -> FastAPI:
     app.include_router(events.router)
     app.include_router(search.router)
     app.include_router(models.router)
+    app.include_router(vlm_api.router)
     app.include_router(settings_api.router)
 
     app.add_middleware(

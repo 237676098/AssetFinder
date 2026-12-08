@@ -19,6 +19,7 @@ class Settings:
     token: str
     port: int
     spine_render_service: Path
+    vlm_runtime_dir: Path
     version: str = __version__
 
 
@@ -43,6 +44,12 @@ def load_settings() -> Settings:
             os.environ.get(
                 "ASSETFINDER_SPINE_RENDER_SERVICE",
                 str(Path(__file__).resolve().parents[2] / "services" / "spine-render"),
+            )
+        ),
+        vlm_runtime_dir=Path(
+            os.environ.get(
+                "ASSETFINDER_VLM_RUNTIME_DIR",
+                str(Path(__file__).resolve().parents[2] / "build" / "vlm-download" / "llama"),
             )
         ),
     )

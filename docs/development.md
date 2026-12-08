@@ -50,12 +50,23 @@ pnpm --dir desktop build
 
 集成测试可用 `ASSETFINDER_TEST_MODEL=<模型路径>` 启用真实模型编码用例，默认跳过。
 
+视觉语义标注（可选）依赖 Qwen2.5-VL-3B-Instruct GGUF：
+
+- 模型目录：`<数据目录>/models/qwen2.5-vl-3b-instruct/`
+- 文件：主模型 `Qwen2.5-VL-3B-Instruct-Q4_K_M.gguf`（约 1.9GB）+ `mmproj-...-Q8_0.gguf`（约 0.8GB）
+- 设置页“视觉语义标注（VLM）”中下载/暂停/重试；标注任务可后台暂停、继续或停止。
+- 运行时使用随包内置的 llama.cpp Vulkan 版本；有 Vulkan GPU 时自动 offload，否则回退 CPU。
+- 未下载/未标注时不影响普通检索；已有 caption 会参与关键词与 facet 加权。
+
 ## 6. 已知限制
 
 - Spine 渲染服务只支持 Spine 3.8（真实素材库全部为 3.8）；4.x 需要后续版本路由。
 - Spine `.skel` 只读取版本前缀，不解析动画列表；`.json` 格式支持动画/皮肤/槽位名称。
 - Spine 落库使用骨架渲染图，不直接使用 atlas 合图；详情使用 Spine 3.8 Web Player 播放，多动画通过下拉切换。
-- 安装包不内置 753MB 的 CLIP 模型；首次启动需在设置中下载，或手动放入数据目录。模型加载失败时语义检索与以图搜图关闭，扫描与浏览仍可用。
+- 安装包不内置 753MB 的 CLIP 模型和约 2.7GB 的 VLM 模型；首次启动需在设置中下载，或手动放入数据目录。模型加载失败时语义检索、以图搜图或 VLM 标注关闭，扫描与浏览仍可用。
+- Spine 预乘只认 atlas 的 `pma` 声明；没有声明时统一按非预乘处理，不读取 Cocos meta、不做像素推断；详情可手动切换。
+- 安装包包含 llama.cpp（MIT）Vulkan 运行时，但不含模型文件。
+- VLM 全库标注耗时取决于 GPU/CPU；CPU 可能数小时。标注期间可暂停，搜索仍可用。
 
 ## 7. 打包
 
@@ -79,7 +90,7 @@ uv run --project engine python scripts/package_app.py
 2. 复制本机 `node` 到 `build/node`；
 3. 构建 Electron 壳并生成 `desktop/dist/AssetFinder-<version>-setup.exe`。
 
-安装包包含 Electron、Python 引擎、Spine 渲染服务（含 `node_modules`）与 Node 运行时；不包含 CLIP 模型。安装后引擎从 `resources/engine` 启动，Spine 服务从 `resources/spine-render` 启动，数据目录使用 Electron `userData`。
+安装包包含 Electron、Python 引擎、Spine 渲染服务（含 `node_modules`）、llama.cpp VLM 运行时与 Node 运行时；不包含 CLIP/VLM 模型。安装后引擎从 `resources/engine` 启动，Spine 服务从 `resources/spine-render` 启动，VLM 从 `resources/vlm` 启动，数据目录使用 Electron `userData`。
 
 ## 8. 本地验收
 
@@ -88,7 +99,7 @@ uv run --project engine python scripts/make_samples.py "$TEMP/assetfinder-sample
 pnpm --dir desktop dev
 ```
 
-在界面中添加生成的 `样例` 目录，依次验证：索引进度、关键词“木箱”、APNG 单帧缩略图与悬停动画、Spine 动画名与悬停播放、Spine 预乘 Alpha 开关、详情预览与定位、搜索框粘贴图片、删除目录不删源文件、重启增量扫描、断网检索。
+在界面中添加生成的 `样例` 目录，依次验证：索引进度、关键词“木箱”、APNG 单帧缩略图与悬停动画、Spine 动画名与悬停播放、Spine 预乘 Alpha 开关、详情预览与定位、搜索框粘贴图片、删除目录不删源文件、重启增量扫描、断网检索。VLM 就绪后额外验证：下载/暂停、开始标注、暂停继续、caption 出现在详情与关键词检索。
 
 只有 Electron 壳的构建命令是 `pnpm --dir desktop build`；完整安装包使用第 7 节的 `scripts/package_app.py`。
 

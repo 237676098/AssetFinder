@@ -5,12 +5,13 @@
 ```
 Electron main ── spawn ──> Python 引擎（FastAPI / uvicorn）
      │                         │
-     │ preload 注入 baseUrl+token
+     │                         ├── spawn ──> Spine Node 渲染服务
+     │                         └── spawn ──> llama.cpp VLM（可选，标注时）
      ▼                         ▼
 React renderer ─── HTTP + SSE ──> 127.0.0.1:<random>
 ```
 
-- **main**：窗口生命周期、选择空闲端口、生成随机 token、拉起/回收引擎、文件对话框、`shell.showItemInFolder`。打包后从 `resources/engine` 启动 PyInstaller 引擎，Spine 服务位于 `resources/spine-render`，并优先使用 `resources/node`。
+- **main**：窗口生命周期、选择空闲端口、生成随机 token、拉起/回收引擎、文件对话框、`shell.showItemInFolder`。打包后从 `resources/engine` 启动 PyInstaller 引擎，Spine 服务位于 `resources/spine-render`，VLM 运行时位于 `resources/vlm`，并优先使用 `resources/node`。
 - **renderer**：所有数据通过引擎 HTTP API 获取；不直接读写文件系统。
 - **engine**：扫描、解析、缩略图、向量、检索、模型下载、文件监听。可独立启动，便于 pytest/curl 调试。
 - 引擎只绑定回环地址；`/api/*` 全部校验 token（header 或 `?token=`）；CORS 放开源但不用 credentials，安全边界由回环 + 随机 token 构成。
@@ -25,14 +26,14 @@ React renderer ─── HTTP + SSE ──> 127.0.0.1:<random>
 | `lance/` | LanceDB 向量表 |
 | `thumbnails/` | 256px WebP 卡片缩略图 |
 | `previews/` | Spine 图集预览拼图 |
-| `models/` | 下载的模型文件 |
+| `models/` | 下载的 CLIP 与 VLM 模型文件 |
 | `tmp/` | 以图搜图临时上传与缩略图 |
 | `logs/` | 引擎日志 |
 
 ## 3. 存储职责
 
 - **SQLite**：资产元数据、workspace 配置、文件级指纹、检索关键词与浏览分页。关键词匹配用 `LIKE`（数万条规模足够快，且规避中文 trigram 两字词问题）。
-- **LanceDB**：仅存 `asset_id/workspace_id/kind/status/vector`，cosine 检索；标量过滤下推到 LanceDB。
+- **LanceDB**：`assets` 表存图像向量；`captions` 表存 VLM caption 文本向量；标量过滤均下推到 LanceDB。
 - **Spine 元数据**：只认 atlas 里显式的 `pma` 声明；没有声明时统一按非预乘处理，不读取 Cocos meta、也不做像素推断。详情页可手动切换。
 - **一致性**：先写预览文件 → 单事务写 SQLite → 写 LanceDB。LanceDB 失败则回滚 SQLite 行；崩溃后的恢复依赖下次启动的增量扫描与 `embedding_version IS NULL` 补算。
 
@@ -55,11 +56,21 @@ workspace → discover_workspace（分类/Spine 聚合/排除规则/跳过符号
 
 ## 5. 检索数据流
 
-- 文本：CLIP 文本编码 → LanceDB top 200 → SQLite 水合 → LIKE 命中加成/补充 → 排序分页。
+- 文本：CLIP 文本编码 → LanceDB 图像表 + caption 表双路召回 → SQLite 水合 → LIKE 命中加成/补充 → 排序分页。LIKE 同时匹配 VLM 生成的 caption 与标签。
 - 图片：搜索框直接粘贴剪贴板图片上传编码进内存缓存 → 图像向量检索；图文同时存在时 `0.65 * image + 0.35 * text`（“图文并重”为 0.5/0.5）。
 - 空查询：SQLite 按 `indexed_at DESC` 分页浏览。
 - 类型切换（全部 / 图片 / APNG / Spine）只过滤检索结果，不改变索引；普通搜索把 `kind` 下推到 LanceDB，相似搜索从同一组 filters 读取。
 - 已禁用 workspace 的资产永远不参与检索与总数。
+
+### 视觉语义标注（VLM）
+
+- 可选离线标注：Qwen2.5-VL-3B-Instruct GGUF + llama.cpp，模型由设置页按需下载（约 2.7GB）。
+- VLM 只在后台离线标注，不参与在线搜索；资产入队条件是 `status=ready` 且 `vlm_version` 为空/过期。
+- 输入优先使用 Spine 渲染图、APNG 中间帧、图片原图；统一压到 896px 并铺白底。
+- 输出结构化 JSON（主体、类别、摆放、可供性、风格、颜色、场景、视角、caption、tags、confidence），写入 `meta.vlm` 和 `caption`。
+- 置信度 ≥ 0.45 时把 placement/category/color/style 合并进 `meta.facets`，参与现有 facet 软加权；低置信度只保留 caption 关键词。
+- 标注任务可暂停/继续/停止；资源重新索引时旧标注会失效并重新排队。
+- 当前使用 caption 关键词、结构化 facet，以及独立 LanceDB `captions` 表保存的 caption 文本向量；查询时按 `0.75` 权重与图像命中融合。低置信度只保留 caption 关键词。
 
 ### 网格悬停预览
 

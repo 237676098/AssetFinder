@@ -20,10 +20,14 @@ def delete_workspace_data(
     workspace_id: str,
     settings: Settings,
     vectors,
+    caption_vectors=None,
 ) -> None:
     records = list_assets_of_workspace(db, workspace_id)
+    asset_ids = [record.id for record in records]
     if vectors is not None:
-        vectors.delete([record.id for record in records])
+        vectors.delete(asset_ids)
+    if caption_vectors is not None:
+        caption_vectors.delete(asset_ids)
     for record in records:
         _unlink_inside(settings.thumbnails_dir, record.thumbnail_key)
         _unlink_inside(settings.previews_dir, record.preview_key)

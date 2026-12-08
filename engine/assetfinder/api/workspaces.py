@@ -109,6 +109,7 @@ def remove_workspace(workspace_id: str, request: Request) -> dict:
             workspace_id,
             request.app.state.settings,
             getattr(request.app.state, "vectors", None),
+            getattr(request.app.state, "caption_vectors", None),
         )
     except WorkspaceNotFound as exc:
         raise _not_found(workspace_id) from exc

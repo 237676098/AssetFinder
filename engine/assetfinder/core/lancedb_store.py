@@ -30,9 +30,10 @@ def _quote(value: str) -> str:
 
 
 class VectorStore:
-    def __init__(self, uri: Path, dim: int = 512) -> None:
+    def __init__(self, uri: Path, dim: int = 512, table_name: str = TABLE_NAME) -> None:
         self._uri = Path(uri)
         self._dim = dim
+        self._table_name = table_name
         self._db = lancedb.connect(str(uri))
         self._table = None
 
@@ -40,7 +41,7 @@ class VectorStore:
         if self._table is not None:
             return self._table
         try:
-            self._table = self._db.open_table(TABLE_NAME)
+            self._table = self._db.open_table(self._table_name)
         except Exception:
             self._table = None
         return self._table
@@ -57,7 +58,7 @@ class VectorStore:
                     ("vector", pa.list_(pa.float32(), self._dim)),
                 ]
             )
-            table = self._db.create_table(TABLE_NAME, schema=schema)
+            table = self._db.create_table(self._table_name, schema=schema)
             self._table = table
         return table
 

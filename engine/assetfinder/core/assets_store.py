@@ -109,7 +109,7 @@ def save_asset(db: Database, record: AssetRecord, files: Sequence[FileStat]) -> 
             " width=excluded.width, height=excluded.height, size_bytes=excluded.size_bytes,"
             " mtime=excluded.mtime, meta=excluded.meta,"
             " embedding_version=excluded.embedding_version, indexed_at=excluded.indexed_at,"
-            " error=excluded.error",
+            " error=excluded.error, vlm_version=NULL, vlm_confidence=NULL",
             (
                 record.id,
                 record.workspace_id,
@@ -250,3 +250,64 @@ def mark_embedded(db: Database, asset_id: str, version: str) -> None:
             "update assets set embedding_version = ? where id = ?",
             (version, asset_id),
         )
+
+
+def set_asset_vlm(
+    db: Database,
+    asset_id: str,
+    meta: dict,
+    caption: str,
+    version: str,
+    confidence: float,
+) -> None:
+    with db.connect() as conn:
+        conn.execute(
+            "update assets set meta = ?, caption = ?, vlm_version = ?,"
+            " vlm_confidence = ? where id = ?",
+            (json.dumps(meta, ensure_ascii=False), caption, version, confidence, asset_id),
+        )
+
+
+def _vlm_clauses(
+    version: str, workspace_id: str | None
+) -> tuple[list[str], list]:
+    clauses = [
+        "a.status = 'ready'",
+        "w.enabled = 1",
+        "(a.vlm_version is null or a.vlm_version != ?)",
+    ]
+    params: list = [version]
+    if workspace_id is not None:
+        clauses.append("a.workspace_id = ?")
+        params.append(workspace_id)
+    return clauses, params
+
+
+def list_vlm_candidates(
+    db: Database,
+    version: str,
+    workspace_id: str | None = None,
+    limit: int = 1000,
+) -> list[AssetRecord]:
+    clauses, params = _vlm_clauses(version, workspace_id)
+    sql = (
+        "select a.* from assets a join workspaces w on w.id = a.workspace_id"
+        f" where {' and '.join(clauses)} order by a.indexed_at desc limit ?"
+    )
+    params.append(limit)
+    with db.connect() as conn:
+        rows = conn.execute(sql, tuple(params)).fetchall()
+    return [_row_to_record(row) for row in rows]
+
+
+def count_vlm_candidates(
+    db: Database, version: str, workspace_id: str | None = None
+) -> int:
+    clauses, params = _vlm_clauses(version, workspace_id)
+    sql = (
+        "select count(*) as total from assets a"
+        " join workspaces w on w.id = a.workspace_id"
+        f" where {' and '.join(clauses)}"
+    )
+    with db.connect() as conn:
+        return int(conn.execute(sql, tuple(params)).fetchone()["total"])

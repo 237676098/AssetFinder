@@ -11,6 +11,8 @@ extraResources:
     to: engine
   - from: ../build/node
     to: node
+  - from: ../build/vlm
+    to: vlm
   - from: ../services/spine-render
     to: spine-render
     filter:

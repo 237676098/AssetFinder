@@ -2,12 +2,20 @@ import os
 import shutil
 import subprocess
 import sys
+import urllib.request
+import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 ENGINE = ROOT / "engine"
 DESKTOP = ROOT / "desktop"
 BUILD = ROOT / "build"
+LLAMA_VERSION = "b13065"
+LLAMA_URL = (
+    "https://github.com/ggml-org/llama.cpp/releases/download/"
+    f"{LLAMA_VERSION}/llama-{LLAMA_VERSION}-bin-win-vulkan-x64.zip"
+)
+LLAMA_SHA256 = "facb79388575c4ebec51f78b570627956d55ca35ad5d7e8ddb66b42c6b068321"
 
 
 def run(command: list[str], cwd: Path) -> None:
@@ -41,6 +49,7 @@ def torchvision_binaries() -> list[str]:
 
 def build_engine() -> None:
     manifest = ENGINE / "assetfinder" / "models" / "model_manifest.json"
+    vlm_manifest = ENGINE / "assetfinder" / "vlm" / "model_manifest.json"
     run(
         [
             str(pyinstaller_binary()),
@@ -64,6 +73,8 @@ def build_engine() -> None:
             *torchvision_binaries(),
             "--add-data",
             f"{manifest}{os.pathsep}assetfinder/models",
+            "--add-data",
+            f"{vlm_manifest}{os.pathsep}assetfinder/vlm",
             str(ENGINE / "packaging" / "engine_entry.py"),
         ],
         cwd=ENGINE,
@@ -79,6 +90,37 @@ def stage_node() -> None:
     target_dir = BUILD / "node"
     target_dir.mkdir(parents=True, exist_ok=True)
     shutil.copy2(node, target_dir / ("node.exe" if os.name == "nt" else "node"))
+
+
+def stage_vlm_runtime() -> None:
+    target = BUILD / "vlm"
+    if (target / "llama-server.exe").is_file():
+        return
+    download_dir = BUILD / "vlm-download"
+    download_dir.mkdir(parents=True, exist_ok=True)
+    archive = download_dir / "llama.zip"
+    if not archive.is_file() or sha256_of(archive) != LLAMA_SHA256:
+        print(f"\n$ download {LLAMA_URL}")
+        urllib.request.urlretrieve(LLAMA_URL, archive)
+    if sha256_of(archive) != LLAMA_SHA256:
+        raise SystemExit("llama.cpp 运行时校验失败")
+    with zipfile.ZipFile(archive) as bundle:
+        bundle.extractall(download_dir / "llama")
+    target.mkdir(parents=True, exist_ok=True)
+    for item in (download_dir / "llama").rglob("*"):
+        if item.is_file():
+            destination = target / item.name
+            shutil.copy2(item, destination)
+
+
+def sha256_of(path: Path) -> str:
+    import hashlib
+
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        while chunk := handle.read(1024 * 1024):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def build_desktop(target: str) -> None:
@@ -98,6 +140,7 @@ def main() -> None:
         target = "--linux"
     build_engine()
     stage_node()
+    stage_vlm_runtime()
     build_desktop(target)
     print(f"\n安装包输出目录：{DESKTOP / 'dist'}")
 

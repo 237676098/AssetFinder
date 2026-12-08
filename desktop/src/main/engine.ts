@@ -95,6 +95,7 @@ export async function startEngine(): Promise<EngineHandle> {
       process.resourcesPath,
       "spine-render",
     );
+    env.ASSETFINDER_VLM_RUNTIME_DIR ??= path.join(process.resourcesPath, "vlm");
     env.PATH = `${path.join(process.resourcesPath, "node")}${path.delimiter}${process.env.PATH ?? ""}`;
   }
 

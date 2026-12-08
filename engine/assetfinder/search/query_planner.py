@@ -95,7 +95,15 @@ def plan_query(query: str) -> QueryPlan:
         expansions.append(f"{color} 的素材")
 
     deduped = tuple(dict.fromkeys(item for item in expansions if item and item != original))
-    keyword_terms = tuple(dict.fromkeys((original, *deduped, *synonyms)))[:12]
+    location_terms = tuple(
+        term
+        for key in placements
+        for term in LOCATION_TERMS[key]
+        if not term.isascii()
+    )
+    keyword_terms = tuple(
+        dict.fromkeys((original, *deduped, *synonyms, *location_terms))
+    )[:20]
     return QueryPlan(
         original=original,
         expansions=deduped[:8],

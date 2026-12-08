@@ -64,6 +64,14 @@ export interface AssetMeta {
   duration_ms?: number;
   loops?: number;
   premultiplied_alpha?: boolean | null;
+  vlm?: {
+    caption_zh?: string;
+    subject?: string;
+    placement?: string[];
+    category?: string[];
+    tags?: string[];
+    confidence?: number;
+  };
   incomplete_reasons?: string[];
 }
 
@@ -108,6 +116,25 @@ export interface ModelInfo {
   total: number;
   speed: number;
   error: string | null;
+}
+
+export interface VlmInfo {
+  id: string;
+  name: string;
+  version: string;
+  size: number;
+  state: string;
+  downloaded: number;
+  total: number;
+  speed: number;
+  error: string | null;
+  runtime: string;
+  port: number | null;
+  annotating: boolean;
+  paused: boolean;
+  done: number;
+  annotate_total: number;
+  annotate_error: string | null;
 }
 
 export interface Settings {

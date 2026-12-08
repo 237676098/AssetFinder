@@ -1,3 +1,4 @@
+import re
 from dataclasses import dataclass, replace
 from typing import Sequence
 
@@ -9,10 +10,12 @@ from .facets import facet_boost
 from .query_planner import QueryPlan, plan_query
 from .vector_math import average_vectors, combine_vectors
 
-KEYWORD_LIMIT = 30
+KEYWORD_LIMIT = 50
 KEYWORD_SCORE = 0.5
 KEYWORD_BOOST = 0.1
 SEMANTIC_LIMIT = 200
+CAPTION_WEIGHT = 0.75
+CAPTION_MIN_SCORE = 0.25
 
 
 @dataclass(frozen=True)
@@ -110,7 +113,10 @@ def _keyword_ids(
         return []
     raw_terms = tuple(
         dict.fromkeys(
-            term.strip().lower() for term in (terms or (query,)) if term.strip()
+            part.strip().lower()
+            for term in (terms or (query,))
+            for part in (term, *re.split(r"[\s,，、/|]+", term))
+            if len(part.strip()) >= 2
         )
     )
     clauses = ["w.enabled = 1", *_filter_clauses(request)]
@@ -164,6 +170,7 @@ def search_assets(
     vectors: VectorStore | None,
     embedder: Embedder | None,
     request: SearchRequest,
+    caption_vectors: VectorStore | None = None,
 ) -> SearchPage:
     limit = max(1, request.limit)
     offset = max(0, request.offset)
@@ -210,13 +217,42 @@ def search_assets(
         limit=max(SEMANTIC_LIMIT, offset + limit),
     )
 
-    cards = get_asset_cards(db, [hit.asset_id for hit in hits])
+    caption_scores: dict[str, float] = {}
+    if caption_vectors is not None and request.query:
+        for hit in caption_vectors.search(
+            vector,
+            workspace_ids=workspace_ids,
+            kinds=kinds,
+            only_ready=request.filters.only_ready,
+            limit=max(SEMANTIC_LIMIT, offset + limit),
+        ):
+            if hit.score < CAPTION_MIN_SCORE:
+                continue
+            caption_scores[hit.asset_id] = min(1.0, max(0.0, hit.score))
+
+    cards = get_asset_cards(
+        db,
+        list(
+            dict.fromkeys(
+                [hit.asset_id for hit in hits] + list(caption_scores)
+            )
+        ),
+    )
     scores: dict[str, float] = {
         hit.asset_id: min(1.0, max(0.0, hit.score))
         for hit in hits
         if hit.asset_id in cards
     }
-    cards = {asset_id: card for asset_id, card in cards.items() if asset_id in scores}
+    for asset_id, score in caption_scores.items():
+        if asset_id in cards:
+            scores[asset_id] = min(
+                1.0, max(scores.get(asset_id, 0.0), score * CAPTION_WEIGHT)
+            )
+    cards = {
+        asset_id: card
+        for asset_id, card in cards.items()
+        if asset_id in scores
+    }
     if plan is not None and request.use_facets:
         for asset_id, card in cards.items():
             scores[asset_id] = min(
