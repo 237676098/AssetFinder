@@ -59,22 +59,48 @@ async function waitForSession(
   throw new Error(`引擎启动超时：${stderr()}`);
 }
 
+function packagedEnginePath(): string {
+  const name = process.platform === "win32" ? "assetfinder-engine.exe" : "assetfinder-engine";
+  return path.join(process.resourcesPath, "engine", name);
+}
+
+function resolveEngine(): { command: string; args: string[]; cwd: string } {
+  const override = process.env.ASSETFINDER_ENGINE_EXE;
+  if (override) {
+    return { command: override, args: [], cwd: path.dirname(override) };
+  }
+  if (app.isPackaged) {
+    const command = packagedEnginePath();
+    return { command, args: [], cwd: path.dirname(command) };
+  }
+  const directory = engineDir();
+  return { ...engineCommand(directory), cwd: path.dirname(directory) };
+}
+
 export async function startEngine(): Promise<EngineHandle> {
   const port = await freePort();
   const token = crypto.randomBytes(32).toString("hex");
-  const directory = engineDir();
-  const { command, args } = engineCommand(directory);
+  const { command, args, cwd } = resolveEngine();
   const baseUrl = `http://127.0.0.1:${port}`;
 
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    ASSETFINDER_DATA_DIR: process.env.ASSETFINDER_DATA_DIR ?? app.getPath("userData"),
+    ASSETFINDER_PORT: String(port),
+    ASSETFINDER_TOKEN: token,
+    PYTHONUNBUFFERED: "1",
+  };
+  if (app.isPackaged) {
+    env.ASSETFINDER_SPINE_RENDER_SERVICE ??= path.join(
+      process.resourcesPath,
+      "spine-render",
+    );
+    env.PATH = `${path.join(process.resourcesPath, "node")}${path.delimiter}${process.env.PATH ?? ""}`;
+  }
+
   const child = spawn(command, args, {
-    cwd: path.dirname(directory),
-    env: {
-      ...process.env,
-      ASSETFINDER_DATA_DIR: process.env.ASSETFINDER_DATA_DIR ?? app.getPath("userData"),
-      ASSETFINDER_PORT: String(port),
-      ASSETFINDER_TOKEN: token,
-      PYTHONUNBUFFERED: "1",
-    },
+    cwd,
+    env,
     stdio: ["ignore", "pipe", "pipe"],
     windowsHide: true,
   });

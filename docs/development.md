@@ -55,22 +55,44 @@ pnpm --dir desktop build
 - Spine 渲染服务只支持 Spine 3.8（真实素材库全部为 3.8）；4.x 需要后续版本路由。
 - Spine `.skel` 只读取版本前缀，不解析动画列表；`.json` 格式支持动画/皮肤/槽位名称。
 - Spine 落库使用骨架渲染图，不直接使用 atlas 合图；详情使用 Spine 3.8 Web Player 播放，多动画通过下拉切换。
-- Spine 渲染服务只支持 3.8；4.x 需后续版本路由。渲染失败的资产标记为不完整，不回退合图。
-- 本期安装包配置只覆盖 Electron 壳；PyInstaller 侧车打包与签名在后续阶段完成。发版前必须把引擎打成独立可执行文件并通过 `ASSETFINDER_ENGINE_DIR` 指向它，否则安装包无法启动引擎。
-- 本期不做 VLM 自动描述；需求中的“放地上/贴墙上”等功能语义依赖 CLIP 零样本能力与关键词兜底。
+- 安装包不内置 753MB 的 CLIP 模型；首次启动需在设置中下载，或手动放入数据目录。模型加载失败时语义检索与以图搜图关闭，扫描与浏览仍可用。
 
-## 7. 本地验收
+## 7. 打包
+
+先确认依赖已安装（尤其是 Spine 渲染服务的原生 canvas）：
+
+```bash
+uv sync --project engine
+npm --prefix services/spine-render install
+uv pip install --python engine/.venv pyinstaller pyinstaller-hooks-contrib
+```
+
+生成 Windows 安装包：
+
+```bash
+uv run --project engine python scripts/package_app.py
+```
+
+脚本依次执行：
+
+1. PyInstaller onedir 打包 Python 引擎到 `build/engine/assetfinder-engine`；
+2. 复制本机 `node` 到 `build/node`；
+3. 构建 Electron 壳并生成 `desktop/dist/AssetFinder-<version>-setup.exe`。
+
+安装包包含 Electron、Python 引擎、Spine 渲染服务（含 `node_modules`）与 Node 运行时；不包含 CLIP 模型。安装后引擎从 `resources/engine` 启动，Spine 服务从 `resources/spine-render` 启动，数据目录使用 Electron `userData`。
+
+## 8. 本地验收
 
 ```bash
 uv run --project engine python scripts/make_samples.py "$TEMP/assetfinder-samples"
 pnpm --dir desktop dev
 ```
 
-在界面中添加生成的 `样例` 目录，依次验证：索引进度、关键词“木箱”、APNG 三格缩略图、Spine 动画名、详情预览与定位、以图搜图、删除目录不删源文件、重启增量扫描、断网检索。
+在界面中添加生成的 `样例` 目录，依次验证：索引进度、关键词“木箱”、APNG 单帧缩略图与悬停动画、Spine 动画名与悬停播放、详情预览与定位、以图搜图、删除目录不删源文件、重启增量扫描、断网检索。
 
-只有 Electron 壳的打包命令是 `pnpm --dir desktop build`；`electron-builder.yml` 已就绪，但在补齐引擎侧车打包前不要发布安装包。
+只有 Electron 壳的构建命令是 `pnpm --dir desktop build`；完整安装包使用第 7 节的 `scripts/package_app.py`。
 
-## 8. 真实素材库验收
+## 9. 真实素材库验收
 
 测试路径：`D:\work\zuoyebang\shizi-animation`（3509 张 PNG、869 个 atlas、870 个 Spine JSON、27 张 JPG）。
 

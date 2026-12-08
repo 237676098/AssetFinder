@@ -1,12 +1,33 @@
 appId: com.assetfinder.desktop
 productName: AssetFinder
+electronDist: node_modules/electron/dist
 directories:
   output: dist
 files:
   - out/**
   - package.json
+extraResources:
+  - from: ../build/engine/assetfinder-engine
+    to: engine
+  - from: ../build/node
+    to: node
+  - from: ../services/spine-render
+    to: spine-render
+    filter:
+      - server.mjs
+      - render.mjs
+      - package.json
+      - vendor/**
+      - node_modules/**
 win:
   target: nsis
+  artifactName: ${productName}-${version}-setup.${ext}
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  shortcutName: AssetFinder
 mac:
   target: dmg
 linux:

@@ -10,7 +10,7 @@ Electron main ── spawn ──> Python 引擎（FastAPI / uvicorn）
 React renderer ─── HTTP + SSE ──> 127.0.0.1:<random>
 ```
 
-- **main**：窗口生命周期、选择空闲端口、生成随机 token、拉起/回收引擎、文件对话框、`shell.showItemInFolder`。
+- **main**：窗口生命周期、选择空闲端口、生成随机 token、拉起/回收引擎、文件对话框、`shell.showItemInFolder`。打包后从 `resources/engine` 启动 PyInstaller 引擎，Spine 服务位于 `resources/spine-render`，并优先使用 `resources/node`。
 - **renderer**：所有数据通过引擎 HTTP API 获取；不直接读写文件系统。
 - **engine**：扫描、解析、缩略图、向量、检索、模型下载、文件监听。可独立启动，便于 pytest/curl 调试。
 - 引擎只绑定回环地址；`/api/*` 全部校验 token（header 或 `?token=`）；CORS 放开源但不用 credentials，安全边界由回环 + 随机 token 构成。
