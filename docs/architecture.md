@@ -35,7 +35,7 @@ React renderer ─── HTTP + SSE ──> 127.0.0.1:<random>
 - **SQLite**：资产元数据、workspace 配置、文件级指纹、检索关键词与浏览分页。关键词匹配用 `LIKE`（数万条规模足够快，且规避中文 trigram 两字词问题）。
 - **LanceDB**：`assets` 表存图像向量；`captions` 表存 VLM caption 文本向量；标量过滤均下推到 LanceDB。
 - **Spine 元数据**：只认 atlas 里显式的 `pma` 声明；没有声明时统一按非预乘处理，不读取 Cocos meta、也不做像素推断。详情页可手动切换。
-- **Spine 缩略图**：Canvas 渲染使用三角形路径，覆盖 `MeshAttachment`；选帧为空时遍历全部动画与皮肤，避免大量空白卡片。
+- **Spine 缩略图**：Canvas 渲染使用三角形路径，覆盖 `MeshAttachment`。选帧遍历全部动画（名字用“包含”匹配 `idle/run/walk/fly`，支持 `L4idle`、`idle2H` 这类前缀/后缀），每个动画多点采样，setup pose 永远作为候选，最多 64 帧；用 160px 小图计算 alpha/包围盒，优先 `idle/run/walk/fly/setup` 且不透明度达到最大值 90% 的帧，否则取最大 alpha。结果写入 `render_alpha` / `render_max_alpha`，用于完整性评测。
 - **文本字段**：索引期 caption 只保留素材类型与 Spine 结构名（动画/皮肤/插槽），**不拼文件名、目录名**；语义描述完全交给 VLM。文件名/路径只用于展示与定位，不参与召回。
 - **一致性**：先写预览文件 → 单事务写 SQLite → 写 LanceDB。LanceDB 失败则回滚 SQLite 行；崩溃后的恢复依赖下次启动的增量扫描与 `embedding_version IS NULL` 补算。
 

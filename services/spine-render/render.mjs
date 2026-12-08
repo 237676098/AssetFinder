@@ -162,6 +162,7 @@ function renderFrame(data, { animation, time, size, skin = null }) {
   };
 }
 
+const SCORE_SIZE = 160;
 const BASE_ANIMATION = /^(idle|run|walk|fly|default|stand|loop)$/i;
 
 function animationPriority(name) {
@@ -264,11 +265,11 @@ export async function renderSpine({
   if (frames.length === 1) {
     // 显式指定 animation/time 时直接渲染，不做启发式选择。
     const frame = frames[0];
-    best = { frame, result: renderFrame(data, { ...frame, size: 256 }), score: 0 };
+    best = { frame, result: renderFrame(data, { ...frame, size: SCORE_SIZE }), score: 0 };
     maxAlpha = best.result.alpha;
   } else {
     const rendered = frames.map((frame) => {
-      const result = renderFrame(data, { ...frame, size: 256 });
+      const result = renderFrame(data, { ...frame, size: SCORE_SIZE });
       if (result.alpha > maxAlpha) {
         maxAlpha = result.alpha;
       }
@@ -297,7 +298,7 @@ export async function renderSpine({
           animation: null,
           time: 0,
           skin: skin.name,
-          size: 256,
+          size: SCORE_SIZE,
         });
         if (result.alpha > 0) {
           best = {
