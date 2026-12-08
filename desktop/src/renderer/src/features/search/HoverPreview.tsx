@@ -50,7 +50,7 @@ function SpineHoverPreview({ card, onReady }: HoverPreviewProps) {
     const meta = card.meta as AssetMeta;
     const animations = (meta.animations ?? []).filter(Boolean);
     const animation = preferredSpineAnimation(animations);
-    const premultipliedAlpha = meta.premultiplied_alpha ?? true;
+    const premultipliedAlpha = meta.premultiplied_alpha ?? false;
     const config: Record<string, unknown> = {
       atlasUrl: urls.atlasUrl,
       animation,

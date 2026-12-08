@@ -4,7 +4,7 @@ from PIL import Image
 
 from assetfinder.indexing.spine import (
     crop_region,
-    detect_premultiplied_alpha,
+    declared_premultiplied_alpha,
     parse_atlas,
     parse_skel_version,
     parse_spine_json,
@@ -40,7 +40,7 @@ def test_parse_skel_version(tmp_path):
 
 
 def _atlas_with_page(tmp_path, pma: bool | None) -> "AtlasData":
-    extra = "pma: true\n" if pma else ""
+    extra = "" if pma is None else f"pma: {'true' if pma else 'false'}\n"
     atlas = tmp_path / "hero.atlas"
     atlas.write_text(
         "hero.png\n"
@@ -60,31 +60,15 @@ def _atlas_with_page(tmp_path, pma: bool | None) -> "AtlasData":
     return parse_atlas(atlas)
 
 
-def _alpha_page(path, premultiplied: bool) -> None:
-    image = Image.new("RGBA", (32, 32))
-    pixels = []
-    for index in range(32 * 32):
-        alpha = 30 + index % 200
-        red, green, blue = 240, 120, 80
-        if premultiplied:
-            red, green, blue = (red * alpha // 255, green * alpha // 255, blue * alpha // 255)
-        pixels.append((red, green, blue, alpha))
-    image.putdata(pixels)
-    image.save(path)
-
-
 def test_atlas_pma_header(tmp_path):
     atlas = _atlas_with_page(tmp_path, pma=True)
     assert atlas.pages[0].premultiplied is True
 
 
-def test_detect_premultiplied_alpha(tmp_path):
-    atlas = _atlas_with_page(tmp_path, pma=False)
-    _alpha_page(tmp_path / "hero.png", premultiplied=False)
-    assert detect_premultiplied_alpha(atlas, tmp_path) is False
-
-    _alpha_page(tmp_path / "hero.png", premultiplied=True)
-    assert detect_premultiplied_alpha(atlas, tmp_path) is True
+def test_declared_premultiplied_alpha(tmp_path):
+    assert declared_premultiplied_alpha(_atlas_with_page(tmp_path, pma=None)) is None
+    assert declared_premultiplied_alpha(_atlas_with_page(tmp_path, pma=False)) is False
+    assert declared_premultiplied_alpha(_atlas_with_page(tmp_path, pma=True)) is True
 
 
 def test_runtime_atlas_text_strips_unsupported_headers():

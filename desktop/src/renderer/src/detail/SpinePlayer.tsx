@@ -16,7 +16,7 @@ export function SpinePlayer({ asset }: Props) {
   const meta = asset.meta as AssetMeta;
   const animations = (meta.animations ?? []).filter(Boolean);
   const [animation, setAnimation] = useState(preferredSpineAnimation(animations) ?? "");
-  const [premultiplied, setPremultiplied] = useState(meta.premultiplied_alpha ?? true);
+  const [premultiplied, setPremultiplied] = useState(meta.premultiplied_alpha ?? false);
   const [error, setError] = useState<string | null>(null);
   const playerRef = useRef<SpinePlayerLike | null>(null);
   const animationRef = useRef(animation);

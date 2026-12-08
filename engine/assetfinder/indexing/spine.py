@@ -190,32 +190,11 @@ def runtime_atlas_text(text: str) -> str:
     return "\n".join(kept)
 
 
-def detect_premultiplied_alpha(atlas: AtlasData, base_dir: Path) -> bool | None:
+def declared_premultiplied_alpha(atlas: AtlasData) -> bool | None:
     declared = {page.premultiplied for page in atlas.pages if page.premultiplied is not None}
-    if declared:
-        return True in declared
-
-    semi = 0
-    opaque_over = 0
-    for page in atlas.pages[:2]:
-        path = (base_dir / page.name).resolve()
-        try:
-            with Image.open(path) as image:
-                image = image.convert("RGBA")
-                image.thumbnail((192, 192))
-                pixels = image.tobytes()
-        except OSError:
-            continue
-        for offset in range(0, len(pixels), 4):
-            alpha = pixels[offset + 3]
-            if alpha <= 2 or alpha >= 253:
-                continue
-            semi += 1
-            if max(pixels[offset], pixels[offset + 1], pixels[offset + 2]) > alpha + 2:
-                opaque_over += 1
-    if semi < 200:
+    if not declared:
         return None
-    return opaque_over / semi < 0.02
+    return True in declared
 
 
 def crop_region(page_image: Image.Image, region: AtlasRegion) -> Image.Image:
