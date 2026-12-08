@@ -112,7 +112,7 @@ def main() -> None:
         "baseline": (None, "off", False, False),
         "keyword": (None, "off", True, False),
         "facets": (None, "off", False, True),
-        "image+facets": (None, "off", True, True),
+        "image+facets": (None, "off", False, True),
         "hybrid-rerank": (captions, "rerank", True, True),
         "hybrid-full": (captions, "full", True, True),
     }

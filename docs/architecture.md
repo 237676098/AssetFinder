@@ -58,7 +58,7 @@ workspace → discover_workspace（分类/Spine 聚合/排除规则/跳过符号
 
 ## 5. 检索数据流
 
-- 文本：CLIP 文本编码 → LanceDB 图像表召回 → SQLite 水合 → 关键词命中加成/补充（命中词长度加权） → 排序分页。关键词由文本归一化生成（中文拼音全拼/整串 + 字符 bigram/trigram），并只匹配 VLM caption；**文件名与路径不参与召回**。不再维护手写同义词表。
+- 文本：CLIP 文本编码 → LanceDB 图像表召回 → SQLite 水合 → 关键词命中加成/补充（命中词长度加权） → 排序分页。生产默认只匹配原始查询词与 VLM caption；拼音/字符 n-gram 查询扩展保留为 `use_expansions` 诊断开关，默认关闭——去掉文件名后扩展词会引入噪声（benchmark 已对比）。**文件名与路径不参与召回**，不再维护手写同义词表。
 - 图片：搜索框直接粘贴剪贴板图片上传编码进内存缓存 → 图像向量检索；图文同时存在时 `0.65 * image + 0.35 * text`（“图文并重”为 0.5/0.5）。
 - 空查询：SQLite 按 `indexed_at DESC` 分页浏览。
 - 类型切换（全部 / 图片 / APNG / Spine）只过滤检索结果，不改变索引；普通搜索把 `kind` 下推到 LanceDB，相似搜索从同一组 filters 读取。

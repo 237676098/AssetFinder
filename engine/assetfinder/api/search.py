@@ -110,6 +110,7 @@ def search(body: SearchBody, request: Request) -> dict:
             ),
             limit=limit,
             offset=offset,
+            use_expansions=False,
         ),
         getattr(request.app.state, "caption_vectors", None),
         "off",

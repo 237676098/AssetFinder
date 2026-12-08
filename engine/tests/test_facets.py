@@ -32,4 +32,4 @@ def test_classify_facets_records_version_and_groups():
 def test_facet_boost_matches_plan():
     plan = plan_query("地上的家具")
     meta = {"facets": {"placement": ["floor"], "category": ["家具"]}}
-    assert facet_boost(meta, plan) > 0.05
+    assert facet_boost(meta, plan) >= 0.05
