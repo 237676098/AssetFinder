@@ -42,6 +42,35 @@ def test_rescan_does_not_reprocess_unchanged(settings, db, sample_tree):
     assert summary.added == 0 and summary.updated == 0 and summary.deleted == 0
 
 
+def test_cocos_prefab_sets_premultiplied_alpha(settings, db, sample_tree):
+    import json
+
+    skeleton = sample_tree / "hero.json"
+    (sample_tree / "hero.json.meta").write_text(
+        json.dumps({"uuid": "hero-uuid"}), encoding="utf-8"
+    )
+    (sample_tree / "scene.prefab").write_text(
+        json.dumps(
+            [
+                {
+                    "__type__": "sp.Skeleton",
+                    "premultipliedAlpha": True,
+                    "_N$skeletonData": {"__uuid__": "hero-uuid"},
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+    pipeline = _pipeline(settings, db)
+    ws = add_workspace(db, str(sample_tree))
+    pipeline.scan_workspace(ws.id)
+    with db.connect() as conn:
+        raw = conn.execute(
+            "select meta from assets where kind = 'spine'"
+        ).fetchone()[0]
+    assert json.loads(raw)["premultiplied_alpha"] is True
+
+
 def test_modified_file_is_updated(settings, db, sample_tree):
     pipeline = _pipeline(settings, db)
     ws = add_workspace(db, str(sample_tree))

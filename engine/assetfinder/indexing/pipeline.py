@@ -25,6 +25,7 @@ from ..core.settings_store import get_str, set_str
 from ..core.workspaces import Workspace, get_workspace, touch_workspace_scan
 from ..search.embedder import EMBEDDING_VERSION
 from .apng import read_apng_meta
+from .cocos import cocos_skeleton_uuid, prefab_premultiplied_alpha
 from .fingerprint import asset_id, file_stats, fingerprint_files
 from .scanner import DiscoveredAsset, discover_workspace
 from .spine import (
@@ -47,7 +48,7 @@ from .thumbnails import (
 
 logger = logging.getLogger(__name__)
 
-INDEX_VERSION = "2026-12-08-spine-pma"
+INDEX_VERSION = "2026-12-08-spine-pma-2"
 
 KIND_LABELS = {"image": "静态图片", "apng": "动态图", "spine": "Spine 动画"}
 
@@ -187,6 +188,7 @@ class IndexPipeline:
     def scan_workspace(self, workspace_id: str) -> ScanSummary:
         workspace = get_workspace(self._db, workspace_id)
         discovered = discover_workspace(Path(workspace.path), workspace.exclude_globs)
+        prefab_alpha = prefab_premultiplied_alpha(Path(workspace.path))
         existing = {asset.id: asset for asset in list_assets_of_workspace(self._db, workspace_id)}
         existing_files = {
             asset_id_: asset_files_of(self._db, asset_id_)
@@ -227,7 +229,9 @@ class IndexPipeline:
 
                 failure: Exception | None = None
                 try:
-                    record = self._build_record(workspace, discovered_asset, stats, current_id)
+                    record = self._build_record(
+                        workspace, discovered_asset, stats, current_id, prefab_alpha
+                    )
                 except Exception as exc:
                     logger.exception("资产解析失败：%s", discovered_asset.primary_path)
                     record = self._error_record(workspace, discovered_asset, stats, current_id, exc)
@@ -300,6 +304,7 @@ class IndexPipeline:
         discovered: DiscoveredAsset,
         stats: Sequence[FileStat],
         asset_id_: str,
+        prefab_alpha: dict[str, bool],
     ) -> AssetRecord:
         self._remove_artifacts(asset_id_)
         thumb_path = self._settings.thumbnails_dir / f"{asset_id_}.webp"
@@ -371,9 +376,24 @@ class IndexPipeline:
                     meta["incomplete_reasons"].append("图集无可用 region")
 
                 if atlas is not None:
-                    meta["premultiplied_alpha"] = detect_premultiplied_alpha(
-                        atlas, atlas_path.parent
-                    )
+                    declared = {
+                        page.premultiplied
+                        for page in atlas.pages
+                        if page.premultiplied is not None
+                    }
+                    skeleton_uuid = cocos_skeleton_uuid(discovered.primary_path)
+                    if declared:
+                        alpha = True in declared
+                    elif skeleton_uuid in prefab_alpha:
+                        alpha = prefab_alpha[skeleton_uuid]
+                    elif prefab_alpha:
+                        # Cocos 工程通常在 prefab 中开启预乘；无引用记录的贴图沿用该默认。
+                        alpha = True
+                    else:
+                        alpha = detect_premultiplied_alpha(
+                            atlas, atlas_path.parent
+                        )
+                    meta["premultiplied_alpha"] = alpha
 
             if status == "ready" and atlas_path is not None:
                 render_path = self._settings.renders_dir / f"{asset_id_}.png"
