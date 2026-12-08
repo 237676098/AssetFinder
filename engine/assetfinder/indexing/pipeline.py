@@ -18,6 +18,7 @@ from ..core.assets_store import (
     save_asset,
 )
 from ..core.db import Database
+from ..core.labels import auto_caption
 from ..core.lancedb_store import VectorRow
 from ..core.models import FileStat
 from ..core.settings_store import get_str, set_str
@@ -46,9 +47,7 @@ from .thumbnails import (
 
 logger = logging.getLogger(__name__)
 
-INDEX_VERSION = "2026-12-08-spine-mesh"
-
-KIND_LABELS = {"image": "静态图片", "apng": "动态图", "spine": "Spine 动画"}
+INDEX_VERSION = "2026-12-09-spine-frame-v2"
 
 
 @dataclass(frozen=True)
@@ -68,17 +67,6 @@ class IndexStatus:
     workspace_id: str | None
     done: int
     total: int
-
-
-def auto_caption(kind: str, meta: dict) -> str:
-    """不依赖文件名/目录名的索引期兜底 caption。
-
-    只保留素材类型和 Spine 结构名（动画/皮肤/插槽），语义描述交给 VLM。
-    """
-    pieces = [KIND_LABELS.get(kind, "素材")]
-    for key in ("animations", "skins", "slots"):
-        pieces.extend(str(item) for item in meta.get(key, []) if str(item).strip())
-    return " ".join(dict.fromkeys(piece for piece in pieces if piece))
 
 
 def _file_signature(stats: Sequence[FileStat]) -> list[tuple[str, int, float]]:
@@ -397,6 +385,8 @@ class IndexPipeline:
                     meta["render_animation"] = render.get("animation")
                     meta["render_time"] = render.get("time")
                     meta["render_alpha"] = render.get("alpha")
+                    meta["render_max_alpha"] = render.get("maxAlpha")
+                    meta["render_candidates"] = render.get("candidates")
                     meta["render_animations"] = render.get("animations", [])
                     with Image.open(render_path) as image:
                         width, height = image.size

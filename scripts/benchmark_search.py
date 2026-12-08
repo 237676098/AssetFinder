@@ -12,21 +12,36 @@ from assetfinder.search.embedder import ClipEmbedder
 from assetfinder.search.service import SearchFilters, SearchRequest, search_assets
 
 
-def matches(item, patterns: list[str]) -> bool:
-    text = f"{item.display_name} {item.primary_path}".lower()
-    return any(pattern.lower() in text for pattern in patterns)
+def resolve_expect_ids(db, patterns: list[str]) -> set[str]:
+    """把人工/历史标注的 expect 解析成 asset id；只用于评估真值，不参与检索。"""
+    ids: set[str] = set()
+    with db.connect() as conn:
+        for pattern in patterns:
+            like = f"%{pattern.lower()}%"
+            rows = conn.execute(
+                "select id from assets where lower(display_name) like ?"
+                " or lower(primary_path) like ?",
+                (like, like),
+            ).fetchall()
+            ids.update(row["id"] for row in rows)
+    return ids
 
 
-def evaluate_page(page, patterns: list[str]) -> tuple[int | None, float, float]:
+def evaluate_page(page, expected_ids: set[str]) -> tuple[int | None, float, float]:
     for rank, item in enumerate(page.items[:10], 1):
-        if matches(item, patterns):
+        if item.id in expected_ids:
             return rank, 1.0 / rank, 1.0 / math.log2(rank + 1)
     return None, 0.0, 0.0
 
 
 def evaluate(queries, db, vectors, embedder, caption_vectors, mode, expansions, facets):
     ranks, hits, ndcgs, latencies, rows = [], [], [], [], []
+    unresolved: list[str] = []
     for entry in queries:
+        expected_ids = resolve_expect_ids(db, entry["expect"])
+        if not expected_ids:
+            unresolved.append(entry["query"])
+            continue
         request = SearchRequest(
             query=entry["query"],
             image_vector=None,
@@ -47,7 +62,7 @@ def evaluate(queries, db, vectors, embedder, caption_vectors, mode, expansions, 
             caption_mode=mode,
         )
         latencies.append((time.perf_counter() - started) * 1000)
-        rank, _, ndcg = evaluate_page(page, entry["expect"])
+        rank, _, ndcg = evaluate_page(page, expected_ids)
         ranks.append(rank)
         hits.append(1.0 if rank is not None else 0.0)
         ndcgs.append(ndcg)
@@ -55,15 +70,17 @@ def evaluate(queries, db, vectors, embedder, caption_vectors, mode, expansions, 
             {
                 "query": entry["query"],
                 "rank": rank,
+                "targets": len(expected_ids),
                 "top": [item.display_name for item in page.items[:5]],
             }
         )
     return {
-        "hit@10": statistics.mean(hits),
+        "hit@10": statistics.mean(hits) if hits else 0.0,
         "mrr": statistics.mean(
             [0.0 if rank is None else 1.0 / rank for rank in ranks]
-        ),
-        "ndcg@10": statistics.mean(ndcgs),
+        ) if ranks else 0.0,
+        "ndcg@10": statistics.mean(ndcgs) if ndcgs else 0.0,
+        "unresolved": unresolved,
         "latency_ms": statistics.mean(latencies),
         "rows": rows,
     }
@@ -116,9 +133,11 @@ def main() -> None:
                 f" mrr={result['mrr']:.3f} ndcg@10={result['ndcg@10']:.3f}"
                 f" latency={result['latency_ms']:.0f}ms"
             )
-        for row in metrics["regression"]["rows"]:
-            if row["rank"] is None:
-                print(f"  MISS {row['query']}: {row['top']}")
+            for row in metrics[group]["rows"]:
+                if row["rank"] is None:
+                    print(f"  MISS {row['query']}: {row['top']}")
+            for query in metrics[group]["unresolved"]:
+                print(f"  UNRESOLVED {query}")
 
     app_variant = "image+facets"
     best = report[app_variant]

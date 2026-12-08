@@ -18,6 +18,8 @@ from .manager import VlmManager
 
 logger = logging.getLogger(__name__)
 
+CAPTION_BUFFER_SIZE = 64
+
 
 @dataclass(frozen=True)
 class VlmProgress:
@@ -49,6 +51,7 @@ class VlmRunner:
         self._stop = threading.Event()
         self._lock = threading.RLock()
         self._progress = VlmProgress()
+        self._caption_buffer: list[VectorRow] = []
 
     def status(self) -> VlmProgress:
         with self._lock:
@@ -161,6 +164,17 @@ class VlmRunner:
         except Exception as exc:
             logger.exception("VLM 标注任务中止")
             self._set_progress(running=False, paused=False, error=str(exc))
+        finally:
+            self._flush_captions()
+
+    def _flush_captions(self) -> None:
+        if self._caption_vectors is None or not self._caption_buffer:
+            return
+        rows, self._caption_buffer = self._caption_buffer, []
+        try:
+            self._caption_vectors.upsert(rows)
+        except Exception:
+            logger.exception("VLM caption 向量批量写入失败：%s 条", len(rows))
 
     def _index_caption(self, record, caption: str) -> None:
         if self._caption_vectors is None or not caption:
@@ -170,16 +184,16 @@ class VlmRunner:
             return
         try:
             vector = embedder.encode_text(caption)
-            self._caption_vectors.upsert(
-                [
-                    VectorRow(
-                        asset_id=record.id,
-                        workspace_id=record.workspace_id,
-                        kind=record.kind,
-                        status=record.status,
-                        vector=vector,
-                    )
-                ]
+            self._caption_buffer.append(
+                VectorRow(
+                    asset_id=record.id,
+                    workspace_id=record.workspace_id,
+                    kind=record.kind,
+                    status=record.status,
+                    vector=vector,
+                )
             )
+            if len(self._caption_buffer) >= CAPTION_BUFFER_SIZE:
+                self._flush_captions()
         except Exception:
             logger.exception("VLM caption 向量化失败：%s", record.primary_path)

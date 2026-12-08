@@ -10,12 +10,14 @@ from assetfinder.core.db import Database
 from assetfinder.spine_render import SpineRenderer
 
 BLANK_ALPHA_MEAN = 0.5
+INCOMPLETE_RATIO = 0.5
 
 
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", default="evaluation/latest-render-benchmark.json")
     parser.add_argument("--max-blank-rate", type=float, default=0.01)
+    parser.add_argument("--max-incomplete-rate", type=float, default=0.05)
     parser.add_argument("--rerender-blanks", action="store_true")
     args = parser.parse_args()
 
@@ -25,7 +27,7 @@ def main() -> None:
     renderer = SpineRenderer(settings.spine_render_service)
     with db.connect() as conn:
         rows = conn.execute(
-            "select display_name, thumbnail_key, related_paths from assets"
+            "select display_name, thumbnail_key, related_paths, meta from assets"
             " where kind = 'spine' and status = 'ready'"
         ).fetchall()
 
@@ -33,7 +35,25 @@ def main() -> None:
     missing: list[str] = []
     rerendered = 0
     remain: list[dict] = []
+    frame_known = 0
+    incomplete: list[dict] = []
     for row in rows:
+        meta = json.loads(row["meta"] or "{}")
+        chosen_alpha = meta.get("render_alpha")
+        max_alpha = meta.get("render_max_alpha")
+        if isinstance(chosen_alpha, (int, float)) and isinstance(max_alpha, (int, float)) and max_alpha > 0:
+            frame_known += 1
+            ratio = chosen_alpha / max_alpha
+            if ratio < INCOMPLETE_RATIO:
+                incomplete.append(
+                    {
+                        "name": row["display_name"],
+                        "ratio": round(ratio, 3),
+                        "chosen": chosen_alpha,
+                        "max": max_alpha,
+                        "animation": meta.get("render_animation"),
+                    }
+                )
         key = row["thumbnail_key"]
         if not key:
             missing.append(row["display_name"])
@@ -70,6 +90,7 @@ def main() -> None:
     total = len(rows)
     rate = len(blank) / max(total, 1)
     final_rate = len(remain) / max(total, 1) if args.rerender_blanks else rate
+    incomplete_rate = len(incomplete) / max(frame_known, 1)
     report = {
         "ready_spines": total,
         "blank": len(blank),
@@ -77,8 +98,12 @@ def main() -> None:
         "blank_rate": round(final_rate, 4),
         "initial_blank_rate": round(rate, 4),
         "rerendered": rerendered,
+        "frame_known": frame_known,
+        "incomplete": len(incomplete),
+        "incomplete_rate": round(incomplete_rate, 4) if frame_known else None,
         "blank_samples": blank[:30],
         "remain_samples": remain[:30],
+        "incomplete_samples": incomplete[:30],
         "missing_samples": missing[:30],
     }
     print(json.dumps(report, ensure_ascii=False, indent=2))
@@ -92,6 +117,11 @@ def main() -> None:
         )
     if missing:
         failures.append(f"存在 {len(missing)} 个缺失缩略图文件")
+    if frame_known and incomplete_rate > args.max_incomplete_rate:
+        failures.append(
+            f"Spine 不完整代表帧比例 {incomplete_rate:.2%}"
+            f" > {args.max_incomplete_rate:.2%}"
+        )
     if failures:
         print("FAIL:", failures)
         raise SystemExit(1)

@@ -149,38 +149,102 @@ function renderFrame(data, { animation, time, size, skin = null }) {
     }
   }
   const area = alpha ? (maxX - minX + 1) * (maxY - minY + 1) : 0;
-  return { canvas, alpha, area, bounds: { width: bounds.x, height: bounds.y } };
+  const bbox = alpha
+    ? { x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1 }
+    : { x: 0, y: 0, width: 0, height: 0 };
+  return {
+    canvas,
+    alpha,
+    area,
+    bbox,
+    density: area ? alpha / area : 0,
+    bounds: { width: bounds.x, height: bounds.y },
+  };
 }
 
-function preferredAnimation(animationNames) {
-  const pattern = /^(idle|run|walk|default|open|show|appear)/i;
-  return animationNames.find((name) => pattern.test(name)) ?? animationNames[0] ?? null;
+const BASE_ANIMATION = /^(idle|run|walk|fly|default|stand|loop)$/i;
+
+function animationPriority(name) {
+  const lower = String(name).toLowerCase();
+  if (BASE_ANIMATION.test(lower)) return 0;
+  if (lower.includes("idle")) return 1;
+  if (/(run|walk|move|fly)/.test(lower)) return 2;
+  if (/(show|appear|open|loop|stand)/.test(lower)) return 3;
+  return 4;
 }
 
 function candidateFrames(data, animation, time) {
-  const names = (data.animations ?? []).map((item) => item.name);
   if (animation !== null || time !== null) {
-    return [{ animation: animation ?? names[0] ?? null, time: time ?? 0 }];
+    return [{ animation: animation ?? null, time: time ?? 0 }];
   }
-  if (!names.length) {
-    return [{ animation: null, time: 0 }];
-  }
-  const preferred = names.filter((name) =>
-    /^(idle|run|walk|default|open|show|appear)/i.test(name),
-  );
-  const picked = (preferred.length ? preferred : names).slice(0, 3);
-  const frames = [];
-  for (const name of picked) {
-    const item = data.animations.find((candidate) => candidate.name === name);
-    const duration = item?.duration ?? 0;
-    const times = duration > 0
-      ? [duration * 0.25, duration * 0.5, duration * 0.75]
+  const animations = [...(data.animations ?? [])].sort((left, right) => {
+    const priority = animationPriority(left.name) - animationPriority(right.name);
+    if (priority !== 0) return priority;
+    return (right.duration ?? 0) - (left.duration ?? 0);
+  });
+  // setup pose 永远是候选：很多动画的首帧为空或只显示局部。
+  const frames = [{ animation: null, time: 0 }];
+  for (const item of animations) {
+    const duration = item.duration ?? 0;
+    const points = duration > 0
+      ? animationPriority(item.name) <= 2
+        ? [0, 0.25, 0.5, 0.75, 0.9, 0.99]
+        : [0.25, 0.5, 0.75, 0.99]
       : [0];
-    for (const frameTime of times) {
-      frames.push({ animation: name, time: frameTime });
+    for (const point of points) {
+      frames.push({ animation: item.name, time: point * duration });
+      if (frames.length >= 64) break;
+    }
+    if (frames.length >= 64) break;
+  }
+  return frames;
+}
+
+const ANALYSIS_POINTS = [0, 0.1, 0.25, 0.5, 0.75, 0.9, 0.99];
+
+export async function analyzeSpine({
+  jsonPath,
+  atlasPath,
+  size = 256,
+  premultipliedAlpha = false,
+}) {
+  const data = await loadSkeletonData(jsonPath, atlasPath, premultipliedAlpha);
+  const frames = [];
+  for (const item of data.animations ?? []) {
+    const duration = item.duration ?? 0;
+    const points = duration > 0 ? ANALYSIS_POINTS : [0];
+    for (const point of points) {
+      const time = point * duration;
+      const frame = renderFrame(data, { animation: item.name, time, size });
+      frames.push({
+        animation: item.name,
+        duration,
+        time,
+        alpha: frame.alpha,
+        area: frame.area,
+        bbox: frame.bbox,
+        density: frame.density,
+      });
     }
   }
-  return frames.slice(0, 6);
+  const setup = renderFrame(data, { animation: null, time: 0, size });
+  frames.push({
+    animation: null,
+    duration: 0,
+    time: 0,
+    alpha: setup.alpha,
+    area: setup.area,
+    bbox: setup.bbox,
+    density: setup.density,
+  });
+  return {
+    size,
+    animations: (data.animations ?? []).map((item) => ({
+      name: item.name,
+      duration: item.duration,
+    })),
+    frames,
+  };
 }
 
 export async function renderSpine({
@@ -194,50 +258,55 @@ export async function renderSpine({
 }) {
   const data = await loadSkeletonData(jsonPath, atlasPath, premultipliedAlpha);
   const frames = candidateFrames(data, animation, time);
+  const candidates = frames.length;
   let best = null;
-  for (const frame of frames) {
-    const result = renderFrame(data, { ...frame, size: 256 });
-    if (
-      best === null ||
-      result.alpha > best.result.alpha ||
-      (result.alpha === best.result.alpha && result.area > best.result.area)
-    ) {
-      best = { frame, result };
-    }
-  }
-  if (!best || best.result.alpha === 0) {
-    const setup = renderFrame(data, { animation: null, time: 0, size: 256 });
-    if (setup.alpha > 0) {
-      best = { frame: { animation: null, time: 0 }, result: setup };
-    }
-  }
-  // Some exports hide all default-pose attachments and only expose content in
-  // other animations or skins. Probe them before declaring the render empty.
-  if (!best || best.result.alpha === 0) {
-    const frames = [];
-    for (const item of data.animations ?? []) {
-      const duration = item.duration ?? 0;
-      const times = duration > 0 ? [0, duration * 0.5, duration * 0.99] : [0];
-      for (const frameTime of times) {
-        frames.push({ animation: item.name, time: frameTime });
-      }
-      if (frames.length >= 24) break;
-    }
-    for (const frame of frames) {
+  let maxAlpha = 0;
+  if (frames.length === 1) {
+    // 显式指定 animation/time 时直接渲染，不做启发式选择。
+    const frame = frames[0];
+    best = { frame, result: renderFrame(data, { ...frame, size: 256 }), score: 0 };
+    maxAlpha = best.result.alpha;
+  } else {
+    const rendered = frames.map((frame) => {
       const result = renderFrame(data, { ...frame, size: 256 });
-      if (result.alpha > 0 && (!best || result.alpha > best.result.alpha)) {
-        best = { frame, result };
+      if (result.alpha > maxAlpha) {
+        maxAlpha = result.alpha;
+      }
+      return { frame, result };
+    });
+    const isPreferred = (entry) =>
+      entry.frame.animation === null ||
+      animationPriority(entry.frame.animation) <= 2;
+    for (const entry of rendered) {
+      // 优先帧（idle/run/walk/fly/setup）只要达到最大不透明度的 90%
+      // 就优先；否则退回全候选里 alpha 最大的帧，避免选中局部特效帧。
+      const completePreferred =
+        isPreferred(entry) && entry.result.alpha >= maxAlpha * 0.9;
+      const score =
+        (completePreferred ? 1e9 : 0) +
+        entry.result.alpha * 1e6 +
+        entry.result.area;
+      if (best === null || score > best.score) {
+        best = { ...entry, score };
       }
     }
-  }
-  if (!best || best.result.alpha === 0) {
-    for (const skin of data.skins ?? []) {
-      const result = renderFrame(data, {
-        animation: null, time: 0, skin: skin.name, size: 256,
-      });
-      if (result.alpha > 0) {
-        best = { frame: { animation: null, time: 0, skin: skin.name }, result };
-        break;
+    // 所有候选都为空时，逐个 skin 的 setup pose 再试一次。
+    if (best.result.alpha === 0) {
+      for (const skin of data.skins ?? []) {
+        const result = renderFrame(data, {
+          animation: null,
+          time: 0,
+          skin: skin.name,
+          size: 256,
+        });
+        if (result.alpha > 0) {
+          best = {
+            frame: { animation: null, time: 0, skin: skin.name },
+            result,
+            score: 0,
+          };
+          break;
+        }
       }
     }
   }
@@ -245,6 +314,7 @@ export async function renderSpine({
     best = {
       frame: { animation: null, time: 0 },
       result: { alpha: 0, area: 0, bounds: { width: 0, height: 0 } },
+      score: 0,
     };
   }
   const final = renderFrame(data, { ...best.frame, size });
@@ -257,7 +327,8 @@ export async function renderSpine({
     animations: (data.animations ?? []).map((item) => item.name),
     time: best.frame.time,
     alpha: best.result.alpha,
-    candidates: frames.length,
+    maxAlpha,
+    candidates,
     width: final.bounds.width,
     height: final.bounds.height,
     size,

@@ -10,6 +10,7 @@ from PIL import Image, ImageStat
 
 from ..config import Settings
 from ..core.assets_store import AssetRecord
+from ..core.labels import standard_animations
 
 logger = logging.getLogger(__name__)
 
@@ -119,10 +120,9 @@ def _image_bytes(record: AssetRecord, settings: Settings) -> bytes | None:
 
 
 def _hints(record: AssetRecord) -> str:
-    """只提供素材自身的结构名；文件名/目录名不参与标注。"""
+    """只提供标准动作名；文件名/目录名/自定义 slot 名不参与标注。"""
     meta = record.meta if isinstance(record.meta, dict) else {}
-    animations = [str(name) for name in meta.get("animations", [])][:6]
-    return " | ".join(animations)
+    return " | ".join(standard_animations(meta)[:6])
 
 
 def _extract_json(text: str) -> dict:
