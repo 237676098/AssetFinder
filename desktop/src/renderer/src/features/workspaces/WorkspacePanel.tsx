@@ -168,12 +168,13 @@ export function WorkspacePanel({ refreshToken = 0 }: Props) {
         cancelText="取消"
       >
         <Typography.Paragraph type="secondary">
-          每行一个通配符，匹配相对路径或文件名，例如 *.psd、cache/**。
+          每行一个通配符，匹配相对路径或文件名；不在支持格式内的文件会自动忽略。
         </Typography.Paragraph>
         <textarea
           value={excludeText}
           onChange={(event) => setExcludeText(event.target.value)}
           rows={8}
+          placeholder={"cache/**\nui/**\n*_mask.png\n**/loading/**"}
           style={{ width: "100%", padding: 8, borderRadius: 8, resize: "vertical" }}
         />
       </Modal>
