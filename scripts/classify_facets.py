@@ -60,7 +60,7 @@ def main() -> None:
             continue
         meta = json.loads(row["meta"])
         existing = meta.get("facets") or {}
-        if existing.get("source") == "vlm":
+        if not args.force and existing.get("source") == "vlm":
             continue
         if not args.force and existing.get("version") == FACET_VERSION:
             continue

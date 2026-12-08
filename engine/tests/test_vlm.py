@@ -74,6 +74,29 @@ def test_merge_annotation_into_facets():
     assert merged["facets"]["source"] == "vlm"
 
 
+def test_annotation_drops_ambiguous_placement():
+    annotation = normalize_annotation(
+        {
+            "placement": ["floor", "wall", "ceiling", "hanging"],
+            "confidence": 0.9,
+        }
+    )
+    assert annotation["placement"] == []
+
+
+def test_merge_without_placement_keeps_visual_facets():
+    meta = {"facets": {"placement": ["wall"]}}
+    annotation = normalize_annotation(
+        {
+            "placement": ["floor", "wall", "ceiling"],
+            "caption_zh": "一个卡通风格的香蕉",
+            "confidence": 0.9,
+        }
+    )
+    merged = merge_annotation(meta, annotation)
+    assert merged["facets"]["placement"] == ["wall"]
+
+
 def test_vlm_status_api(settings):
     client = TestClient(create_app(settings))
     response = client.get(

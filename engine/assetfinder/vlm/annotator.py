@@ -14,7 +14,7 @@ from ..core.labels import standard_animations
 
 logger = logging.getLogger(__name__)
 
-VLM_VERSION = "qwen2.5-vl-3b-q4km:2"
+VLM_VERSION = "qwen2.5-vl-3b-q4km:3"
 MAX_IMAGE_SIZE = 896
 BACKGROUND = (245, 245, 245)
 PLACEMENTS = {"floor", "wall", "ceiling", "hanging", "ui", "background", "unknown"}
@@ -26,14 +26,14 @@ PROMPT = """你是素材库的视觉标注器。输入是一张游戏素材渲�
 {{
   "subject": "主体对象的简短中文描述",
   "category": ["家具","道具","装饰","角色","特效","UI图标","背景" 中的一项或多项],
-  "placement": ["floor","wall","ceiling","hanging","ui","background","unknown" 中的一项或多项],
-  "affordance": ["可摆放","可悬挂","可粘贴","可点击","可交互","装饰" 等],
-  "style": ["卡通","写实","低多边形","扁平" 等],
-  "colors": ["主要颜色"],
+  "placement": ["floor","wall","ceiling","hanging","ui","background","unknown" 中最多两项，只填图片能明确判断的],
+  "affordance": ["可摆放","可悬挂","可粘贴","可点击","可交互","装饰" 中最多三项],
+  "style": ["卡通","写实","低多边形","扁平" 中最多两项],
+  "colors": ["主要颜色，最多三项"],
   "scene": ["适用场景"],
-  "view": ["front","side","back","top","perspective","unknown"],
-  "caption_zh": "一句完整中文描述，包含主体、外观、视角和可推断的摆放方式，不超过 50 字",
-  "tags": ["用于检索的中文关键词"],
+  "view": ["front","side","back","top","perspective","unknown" 中最多两项],
+  "caption_zh": "一句完整中文描述，只写图片中可见的主体、外观、视角；不要写‘可以悬挂/可以放在…’这类功能推断，除非画面明确显示安装方式，不超过 50 字",
+  "tags": ["用于检索的中文关键词，最多八项"],
   "confidence": 0.0
 }}
 无法从图片判断的字段填 "unknown" 或空数组，禁止臆测；不要输出文件名或目录名。
@@ -150,9 +150,17 @@ def _strings(value: Any) -> list[str]:
 
 
 def normalize_annotation(data: dict) -> dict:
-    placements = [item for item in _strings(data.get("placement")) if item in PLACEMENTS]
-    categories = [item for item in _strings(data.get("category")) if item in CATEGORIES]
-    styles = [item for item in _strings(data.get("style")) if item in STYLES]
+    placements = [
+        item
+        for item in _strings(data.get("placement"))
+        if item in PLACEMENTS and item != "unknown"
+    ]
+    if len(placements) > 2:
+        # 香蕉这类素材曾被标成六种摆放全占；超过两项视为无法明确判断，
+        # 不使用 placement facet，避免污染“墙上/地面”筛选。
+        placements = []
+    categories = [item for item in _strings(data.get("category")) if item in CATEGORIES][:2]
+    styles = [item for item in _strings(data.get("style")) if item in STYLES][:2]
     tags = _strings(data.get("tags"))[:8]
     confidence = data.get("confidence", 0.0)
     try:
@@ -163,10 +171,10 @@ def normalize_annotation(data: dict) -> dict:
         "subject": str(data.get("subject", "")).strip(),
         "category": categories,
         "placement": placements,
-        "affordance": _strings(data.get("affordance"))[:6],
+        "affordance": _strings(data.get("affordance"))[:3],
         "style": styles,
-        "colors": _strings(data.get("colors"))[:4],
-        "scene": _strings(data.get("scene"))[:4],
+        "colors": _strings(data.get("colors"))[:3],
+        "scene": _strings(data.get("scene"))[:3],
         "view": _strings(data.get("view"))[:2],
         "caption_zh": str(data.get("caption_zh", "")).strip()[:120],
         "tags": tags,
@@ -226,16 +234,21 @@ def merge_annotation(meta: dict, annotation: dict) -> dict:
     updated["vlm_version"] = VLM_VERSION
     facets = dict(updated.get("facets") or {})
     if annotation["confidence"] >= 0.45:
-        placements = [item for item in annotation["placement"] if item != "unknown"]
-        if placements:
-            facets["placement"] = placements
+        merged = False
+        if annotation["placement"]:
+            facets["placement"] = annotation["placement"]
+            merged = True
         if annotation["category"]:
             facets["category"] = annotation["category"]
+            merged = True
         if annotation["colors"]:
             facets["color"] = annotation["colors"]
+            merged = True
         if annotation["style"]:
             facets["style"] = annotation["style"]
-        facets["source"] = "vlm"
-        facets["vlm_version"] = VLM_VERSION
+            merged = True
+        if merged:
+            facets["source"] = "vlm"
+            facets["vlm_version"] = VLM_VERSION
     updated["facets"] = facets
     return updated
