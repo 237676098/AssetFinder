@@ -15,7 +15,7 @@ desktop/dist/
 # Build / runtime data
 data/
 tmp/
-models/
+/models/
 build/
 *.part
 logs/
