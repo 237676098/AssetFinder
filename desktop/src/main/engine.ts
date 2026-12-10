@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import crypto from "node:crypto";
 import net from "node:net";
 import path from "node:path";
@@ -132,7 +132,7 @@ export async function startEngine(): Promise<EngineHandle> {
       }
       const command = child.pid ? killCommand(process.platform, child.pid) : null;
       if (command) {
-        spawn(command.command, command.args, {
+        spawnSync(command.command, command.args, {
           windowsHide: true,
           stdio: "ignore",
         });
