@@ -24,6 +24,10 @@ extraResources:
     to: spine-render/node_modules
   - from: out/mcp
     to: mcp
+  - from: resources/tray.png
+    to: tray.png
+  - from: resources/trayTemplate.png
+    to: trayTemplate.png
 win:
   target: nsis
   artifactName: ${productName}-${version}-setup.${ext}
