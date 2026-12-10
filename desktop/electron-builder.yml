@@ -22,6 +22,8 @@ extraResources:
       - vendor/**
   - from: ../services/spine-render/node_modules
     to: spine-render/node_modules
+  - from: out/mcp
+    to: mcp
 win:
   target: nsis
   artifactName: ${productName}-${version}-setup.${ext}
