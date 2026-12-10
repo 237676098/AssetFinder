@@ -5,7 +5,7 @@ import path from "node:path";
 
 import { app } from "electron";
 
-import { engineCommand } from "./engineCommand";
+import { engineCommand, killCommand } from "./engineCommand";
 
 export interface EngineHandle {
   baseUrl: string;
@@ -127,9 +127,18 @@ export async function startEngine(): Promise<EngineHandle> {
     baseUrl,
     token,
     stop: () => {
-      if (child.exitCode === null) {
-        child.kill();
+      if (child.exitCode !== null) {
+        return;
       }
+      const command = child.pid ? killCommand(process.platform, child.pid) : null;
+      if (command) {
+        spawn(command.command, command.args, {
+          windowsHide: true,
+          stdio: "ignore",
+        });
+        return;
+      }
+      child.kill();
     },
   };
 }
