@@ -141,3 +141,11 @@ export interface Settings {
   watch_enabled: boolean;
   auto_scan_on_start: boolean;
 }
+
+export interface McpInfo {
+  nodePath: string;
+  serverPath: string;
+  runtimeFile: string;
+  claudeCodeCommand: string;
+  codexConfig: string;
+}

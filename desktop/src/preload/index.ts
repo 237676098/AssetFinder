@@ -10,4 +10,5 @@ contextBridge.exposeInMainWorld("assetfinder", {
   platform: process.platform,
   pickFolder: () => ipcRenderer.invoke("dialog:pickFolder"),
   revealPath: (path: string) => ipcRenderer.invoke("shell:reveal", path),
+  mcpInfo: () => ipcRenderer.invoke("mcp:info"),
 });

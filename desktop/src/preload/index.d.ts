@@ -1,3 +1,5 @@
+import type { McpInfo } from "../shared/types";
+
 export {};
 
 declare global {
@@ -7,6 +9,7 @@ declare global {
       platform: string;
       pickFolder: () => Promise<string | null>;
       revealPath: (path: string) => Promise<void>;
+      mcpInfo: () => Promise<McpInfo>;
     };
   }
 }
