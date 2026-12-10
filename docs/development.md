@@ -23,12 +23,20 @@ npm --prefix services/spine-render install
 pnpm --dir desktop dev
 ```
 
-Electron main 会自动拉起 Python 引擎，数据目录使用 Electron `userData`（Windows 通常为 `%APPDATA%/AssetFinder`）。只调试引擎时可以：
+Electron main 会自动拉起 Python 引擎，数据目录使用 Electron `userData`（开发态通常为 `%APPDATA%/assetfinder-desktop`；以设置页 MCP 集成中显示的运行时文件路径为准）。只调试引擎时可以：
 
 ```bash
 ASSETFINDER_DATA_DIR="$TEMP/assetfinder-dev" ASSETFINDER_TOKEN=dev ASSETFINDER_PORT=8765 \
   uv run --project engine python -m assetfinder
 ```
+
+MCP 集成还需要构建 stdio 桥：
+
+```bash
+pnpm --dir desktop build:mcp
+```
+
+产物为 `desktop/out/mcp/server.mjs`；设置页“MCP 集成”会按开发/打包形态生成 Claude Code 与 Codex 配置。修改 `desktop/src/mcp/` 后重新执行 `build:mcp`。
 
 ## 4. 测试
 
@@ -38,6 +46,15 @@ pnpm --dir desktop test
 pnpm --dir desktop typecheck
 pnpm --dir desktop build
 ```
+
+MCP 与托盘的端到端验收：
+
+1. `pnpm --dir desktop build:mcp` 后启动应用；
+2. 设置页复制 Claude Code 命令并执行，调用 `search_assets`；
+3. 用 Codex 配置片段重复一次；注意 Codex `approval_policy = "never"` 会拒绝 MCP 工具调用；
+4. 关闭窗口到托盘，再次调用工具；
+5. 启动第二个实例，确认隐藏窗口被唤回；
+6. 托盘“退出”后，确认工具返回“AssetFinder 未运行”且引擎进程已停止。
 
 ## 5. 模型
 
@@ -95,6 +112,8 @@ uv run --project engine python scripts/package_app.py
 
 安装包包含 Electron、Python 引擎、Spine 渲染服务（含 `node_modules`）、llama.cpp VLM 运行时与 Node 运行时；不包含 CLIP/VLM 模型。安装后引擎从 `resources/engine` 启动，Spine 服务从 `resources/spine-render` 启动，VLM 从 `resources/vlm` 启动，数据目录使用 Electron `userData`。
 
+Electron 构建同时生成 `out/mcp/server.mjs`，由 electron-builder `extraResources` 放入 `resources/mcp`；托盘图标放入 `resources/tray.png` 与 `resources/trayTemplate.png`。
+
 ## 8. Benchmark
 
 提交前必须跑基准评测（先设置安装版数据目录）：
@@ -121,6 +140,14 @@ pnpm --dir desktop dev
 ```
 
 在界面中添加生成的 `样例` 目录，依次验证：索引进度、关键词“木箱”、APNG 单帧缩略图与悬停动画、Spine 动画名与悬停播放、Spine 预乘 Alpha 开关、详情预览与定位、搜索框粘贴图片、删除目录不删源文件、重启增量扫描、断网检索。VLM 就绪后额外验证：下载/暂停、开始标注、暂停继续、caption 出现在详情与关键词检索。
+
+MCP 与托盘额外验证：
+
+- 设置页“MCP 集成”能生成正确的 Claude Code 命令与 Codex `config.toml` 片段，复制路径为当前安装/开发形态；
+- Claude Code 调用 `search_assets` 返回 JSON、资源路径和缩略图；
+- Codex 在允许审批的模式下调用同一工具；
+- 点击关闭按钮后窗口隐藏，进程、引擎与 MCP 继续可用；
+- 托盘“显示主窗口”或第二实例能恢复窗口；托盘“退出”后引擎停止、运行时文件删除，MCP 返回未运行错误。
 
 只有 Electron 壳的构建命令是 `pnpm --dir desktop build`；完整安装包使用第 7 节的 `scripts/package_app.py`。
 
