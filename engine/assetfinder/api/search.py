@@ -104,7 +104,11 @@ def search(body: SearchBody, request: Request) -> dict:
             image_vector=image_vector,
             text_weight=text_weight,
             filters=SearchFilters(
-                kind=body.filters.kind,
+                kinds=(
+                    None
+                    if body.filters.kind == "all"
+                    else frozenset({body.filters.kind})
+                ),
                 workspace_id=body.filters.workspace_id,
                 only_ready=body.filters.only_ready,
             ),

@@ -9,16 +9,33 @@ def test_browse_filters_and_pagination(settings, db, sample_tree):
     pipeline.scan_workspace(ws.id)
 
     first, total = list_asset_cards(
-        db, kind="image", workspace_id=None, only_ready=False, offset=0, limit=1
+        db, kinds=frozenset({"image"}), workspace_id=None, only_ready=False, offset=0, limit=1
     )
     second, second_total = list_asset_cards(
-        db, kind="image", workspace_id=None, only_ready=False, offset=1, limit=1
+        db, kinds=frozenset({"image"}), workspace_id=None, only_ready=False, offset=1, limit=1
     )
     assert total == 2 and second_total == 2
     assert len(first) == 1 and len(second) == 1
     assert first[0].id != second[0].id
 
     spine, spine_total = list_asset_cards(
-        db, kind="spine", workspace_id=ws.id, only_ready=True, offset=0, limit=10
+        db, kinds=frozenset({"spine"}), workspace_id=ws.id, only_ready=True, offset=0, limit=10
     )
     assert spine_total == 1 and spine[0].kind == "spine"
+
+
+def test_browse_supports_multiple_kinds(settings, db, sample_tree):
+    pipeline = IndexPipeline(db, settings, lambda event_type, payload: None)
+    ws = add_workspace(db, str(sample_tree))
+    pipeline.scan_workspace(ws.id)
+
+    cards, total = list_asset_cards(
+        db,
+        kinds=frozenset({"image", "spine"}),
+        workspace_id=None,
+        only_ready=False,
+        offset=0,
+        limit=10,
+    )
+    assert total >= 3
+    assert {card.kind for card in cards} <= {"image", "spine"}

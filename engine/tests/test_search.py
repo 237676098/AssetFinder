@@ -26,7 +26,7 @@ def _seed_vectors(settings, db, store, tree):
     ws = add_workspace(db, str(tree))
     pipeline.scan_workspace(ws.id)
     cards, _ = list_asset_cards(
-        db, kind="all", workspace_id=ws.id, only_ready=False, offset=0, limit=100
+        db, kinds=None, workspace_id=ws.id, only_ready=False, offset=0, limit=100
     )
     ids = {card.display_name: card.id for card in cards}
     store.upsert(
@@ -75,7 +75,7 @@ def test_two_char_chinese_keyword_hits(settings, db, tmp_path, fake_embedder, ve
     pipeline = IndexPipeline(db, settings, lambda event_type, payload: None)
     ws = add_workspace(db, str(tree))
     pipeline.scan_workspace(ws.id)
-    cards, _ = list_asset_cards(db, kind="all", workspace_id=ws.id, only_ready=False, offset=0, limit=10)
+    cards, _ = list_asset_cards(db, kinds=None, workspace_id=ws.id, only_ready=False, offset=0, limit=10)
     asset = cards[0]
     vector_store.upsert([VectorRow(asset.id, ws.id, "image", "ready", _basis(0))])
     set_asset_vlm(db, asset.id, asset.meta, "木箱 道具", "test-vlm", 0.9)
@@ -156,7 +156,7 @@ def test_keyword_search_works_without_embedder(settings, db, tmp_path):
     ws = add_workspace(db, str(tree))
     pipeline.scan_workspace(ws.id)
     cards, _ = list_asset_cards(
-        db, kind="all", workspace_id=ws.id, only_ready=False, offset=0, limit=10
+        db, kinds=None, workspace_id=ws.id, only_ready=False, offset=0, limit=10
     )
     set_asset_vlm(db, cards[0].id, cards[0].meta, "木箱 道具", "test-vlm", 0.9)
 
@@ -179,3 +179,24 @@ def test_filename_does_not_affect_keyword_recall(settings, db, tmp_path):
         db, None, None, SearchRequest("木箱", None, 0.0, SearchFilters(), limit=10, offset=0)
     )
     assert page.items == []
+
+
+def test_multi_kind_filter_returns_only_requested_kinds(
+    settings, db, sample_tree, fake_embedder, vector_store
+):
+    _seed_vectors(settings, db, vector_store, sample_tree)
+    fake_embedder.text_vectors["蓝色"] = _basis(1)
+    page = search_assets(
+        db,
+        vector_store,
+        fake_embedder,
+        SearchRequest(
+            "蓝色",
+            None,
+            0.0,
+            SearchFilters(kinds=frozenset({"spine", "apng"})),
+            limit=10,
+            offset=0,
+        ),
+    )
+    assert {item.kind for item in page.items} <= {"spine", "apng"}

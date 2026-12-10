@@ -176,7 +176,7 @@ def get_similar_assets(
             image_vector=vector,
             text_weight=0.0,
             filters=SearchFilters(
-                kind=kind,
+                kinds=None if kind == "all" else frozenset({kind}),
                 workspace_id=workspace_id,
                 only_ready=only_ready,
             ),

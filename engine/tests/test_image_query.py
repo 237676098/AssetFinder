@@ -24,7 +24,7 @@ def _seed(settings, db, store, tree, with_b: bool = True):
     pipeline = IndexPipeline(db, settings, lambda event_type, payload: None)
     ws = add_workspace(db, str(tree))
     pipeline.scan_workspace(ws.id)
-    cards, _ = list_asset_cards(db, kind="all", workspace_id=ws.id, only_ready=False, offset=0, limit=100)
+    cards, _ = list_asset_cards(db, kinds=None, workspace_id=ws.id, only_ready=False, offset=0, limit=100)
     ids = {card.display_name: card.id for card in cards}
     rows = [VectorRow(ids["a"], ws.id, "image", "ready", _basis(0))]
     if with_b:

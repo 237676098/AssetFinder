@@ -23,7 +23,7 @@ CAPTION_MODES = {"off", "rerank", "full"}
 
 @dataclass(frozen=True)
 class SearchFilters:
-    kind: str = "all"
+    kinds: frozenset[str] | None = None
     workspace_id: str | None = None
     only_ready: bool = False
 
@@ -63,8 +63,11 @@ def _q(value: str) -> str:
 
 def _filter_clauses(request: SearchRequest, alias: str = "a") -> list[str]:
     clauses = []
-    if request.filters.kind != "all":
-        clauses.append(f"{alias}.kind = '{_q(request.filters.kind)}'")
+    if request.filters.kinds:
+        values = ",".join(
+            f"'{_q(kind)}'" for kind in sorted(request.filters.kinds)
+        )
+        clauses.append(f"{alias}.kind IN ({values})")
     if request.filters.workspace_id is not None:
         clauses.append(f"{alias}.workspace_id = '{_q(request.filters.workspace_id)}'")
     if request.filters.only_ready:
@@ -214,7 +217,7 @@ def search_assets(
     if not request.query and request.image_vector is None:
         cards, total = list_asset_cards(
             db,
-            kind=request.filters.kind,
+            kinds=request.filters.kinds,
             workspace_id=request.filters.workspace_id,
             only_ready=request.filters.only_ready,
             offset=offset,
@@ -239,7 +242,7 @@ def search_assets(
         if request.filters.workspace_id is not None
         else enabled
     )
-    kinds = None if request.filters.kind == "all" else {request.filters.kind}
+    kinds = request.filters.kinds
     hits = vectors.search(
         vector,
         workspace_ids=workspace_ids,

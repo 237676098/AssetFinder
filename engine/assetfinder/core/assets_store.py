@@ -196,7 +196,7 @@ def asset_files_of(db: Database, asset_id: str) -> list[FileStat]:
 def list_asset_cards(
     db: Database,
     *,
-    kind: str,
+    kinds: frozenset[str] | None,
     workspace_id: str | None,
     only_ready: bool,
     offset: int,
@@ -204,9 +204,10 @@ def list_asset_cards(
 ) -> tuple[list[AssetCard], int]:
     clauses = ["w.enabled = 1"]
     params: list = []
-    if kind != "all":
-        clauses.append("a.kind = ?")
-        params.append(kind)
+    if kinds:
+        placeholders = ",".join("?" for _ in kinds)
+        clauses.append(f"a.kind IN ({placeholders})")
+        params.extend(sorted(kinds))
     if workspace_id is not None:
         clauses.append("a.workspace_id = ?")
         params.append(workspace_id)

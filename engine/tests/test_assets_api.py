@@ -11,7 +11,7 @@ def _seed(settings, db, sample_tree):
     ws = add_workspace(db, str(sample_tree))
     pipeline.scan_workspace(ws.id)
     cards, _ = list_asset_cards(
-        db, kind="all", workspace_id=ws.id, only_ready=False, offset=0, limit=20
+        db, kinds=None, workspace_id=ws.id, only_ready=False, offset=0, limit=20
     )
     return {card.kind: card for card in cards}
 
