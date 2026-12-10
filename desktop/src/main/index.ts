@@ -4,6 +4,7 @@ import { app, BrowserWindow, dialog } from "electron";
 
 import { startEngine, type EngineHandle } from "./engine";
 import { registerIpc } from "./ipc";
+import { removeRuntimeFile, writeRuntimeFile } from "./runtime";
 
 let engineHandle: EngineHandle | null = null;
 let mainWindow: BrowserWindow | null = null;
@@ -56,6 +57,7 @@ if (!gotLock) {
   app.whenReady().then(async () => {
     try {
       engineHandle = await startEngine();
+      await writeRuntimeFile(engineHandle);
       registerIpc(engineHandle);
       createWindow();
     } catch (error) {
@@ -82,5 +84,6 @@ if (!gotLock) {
   app.on("before-quit", () => {
     engineHandle?.stop();
     engineHandle = null;
+    void removeRuntimeFile();
   });
 }
