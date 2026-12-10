@@ -200,3 +200,45 @@ def test_multi_kind_filter_returns_only_requested_kinds(
         ),
     )
     assert {item.kind for item in page.items} <= {"spine", "apng"}
+
+
+def test_size_filter_applies_to_semantic_candidates(
+    settings, db, sample_tree, fake_embedder, vector_store
+):
+    _, ids = _seed_vectors(settings, db, vector_store, sample_tree)
+    fake_embedder.text_vectors["任意"] = _basis(3)
+    page = search_assets(
+        db,
+        vector_store,
+        fake_embedder,
+        SearchRequest(
+            "任意",
+            None,
+            0.0,
+            SearchFilters(min_size=512),
+            limit=10,
+            offset=0,
+        ),
+    )
+    assert [item.id for item in page.items] == [ids["hero"]]
+
+
+def test_size_filter_excludes_unknown_dimensions(settings, db, sample_tree):
+    pipeline = IndexPipeline(db, settings, lambda event_type, payload: None)
+    ws = add_workspace(db, str(sample_tree))
+    pipeline.scan_workspace(ws.id)
+    with db.connect() as conn:
+        conn.execute(
+            "update assets set width = null, height = null where kind = 'spine'"
+        )
+
+    cards, _ = list_asset_cards(
+        db,
+        kinds=None,
+        workspace_id=None,
+        only_ready=False,
+        offset=0,
+        limit=10,
+        max_size=1024,
+    )
+    assert all(card.kind != "spine" for card in cards)

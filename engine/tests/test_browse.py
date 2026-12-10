@@ -39,3 +39,22 @@ def test_browse_supports_multiple_kinds(settings, db, sample_tree):
     )
     assert total >= 3
     assert {card.kind for card in cards} <= {"image", "spine"}
+
+
+def test_size_filter_uses_long_edge(settings, db, sample_tree):
+    pipeline = IndexPipeline(db, settings, lambda event_type, payload: None)
+    ws = add_workspace(db, str(sample_tree))
+    pipeline.scan_workspace(ws.id)
+
+    cards, total = list_asset_cards(
+        db,
+        kinds=None,
+        workspace_id=None,
+        only_ready=False,
+        offset=0,
+        limit=10,
+        min_size=64,
+        max_size=64,
+    )
+    assert total == 2
+    assert {card.display_name for card in cards} == {"a", "b"}

@@ -26,6 +26,8 @@ class SearchFilters:
     kinds: frozenset[str] | None = None
     workspace_id: str | None = None
     only_ready: bool = False
+    min_size: int | None = None
+    max_size: int | None = None
 
 
 @dataclass(frozen=True)
@@ -51,6 +53,19 @@ class SearchPage:
     semantic: bool
 
 
+def _matches_size(filters: SearchFilters, card: AssetCard) -> bool:
+    if filters.min_size is None and filters.max_size is None:
+        return True
+    if card.width is None and card.height is None:
+        return False
+    edge = max(card.width or 0, card.height or 0)
+    if filters.min_size is not None and edge < filters.min_size:
+        return False
+    if filters.max_size is not None and edge > filters.max_size:
+        return False
+    return True
+
+
 def _enabled_workspace_ids(db: Database) -> set[str]:
     with db.connect() as conn:
         rows = conn.execute("select id from workspaces where enabled = 1").fetchall()
@@ -72,6 +87,13 @@ def _filter_clauses(request: SearchRequest, alias: str = "a") -> list[str]:
         clauses.append(f"{alias}.workspace_id = '{_q(request.filters.workspace_id)}'")
     if request.filters.only_ready:
         clauses.append(f"{alias}.status = 'ready'")
+    if request.filters.min_size is not None or request.filters.max_size is not None:
+        clauses.append(f"({alias}.width IS NOT NULL OR {alias}.height IS NOT NULL)")
+        edge = f"max(coalesce({alias}.width, 0), coalesce({alias}.height, 0))"
+        if request.filters.min_size is not None:
+            clauses.append(f"{edge} >= {int(request.filters.min_size)}")
+        if request.filters.max_size is not None:
+            clauses.append(f"{edge} <= {int(request.filters.max_size)}")
     return clauses
 
 
@@ -222,6 +244,8 @@ def search_assets(
             only_ready=request.filters.only_ready,
             offset=offset,
             limit=limit,
+            min_size=request.filters.min_size,
+            max_size=request.filters.max_size,
         )
         return SearchPage(cards, total, offset, limit, False)
 
@@ -271,6 +295,12 @@ def search_assets(
     else:
         candidates = [hit.asset_id for hit in hits]
     cards = get_asset_cards(db, candidates)
+    if request.filters.min_size is not None or request.filters.max_size is not None:
+        cards = {
+            asset_id: card
+            for asset_id, card in cards.items()
+            if _matches_size(request.filters, card)
+        }
     scores: dict[str, float] = {
         hit.asset_id: min(1.0, max(0.0, hit.score))
         for hit in hits

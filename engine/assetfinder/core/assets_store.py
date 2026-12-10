@@ -201,6 +201,8 @@ def list_asset_cards(
     only_ready: bool,
     offset: int,
     limit: int,
+    min_size: int | None = None,
+    max_size: int | None = None,
 ) -> tuple[list[AssetCard], int]:
     clauses = ["w.enabled = 1"]
     params: list = []
@@ -213,6 +215,15 @@ def list_asset_cards(
         params.append(workspace_id)
     if only_ready:
         clauses.append("a.status = 'ready'")
+    if min_size is not None or max_size is not None:
+        clauses.append("(a.width IS NOT NULL OR a.height IS NOT NULL)")
+        edge = "max(coalesce(a.width, 0), coalesce(a.height, 0))"
+        if min_size is not None:
+            clauses.append(f"{edge} >= ?")
+            params.append(min_size)
+        if max_size is not None:
+            clauses.append(f"{edge} <= ?")
+            params.append(max_size)
     where = " and ".join(clauses)
 
     with db.connect() as conn:
