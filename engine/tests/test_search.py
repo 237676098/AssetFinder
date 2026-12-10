@@ -242,3 +242,47 @@ def test_size_filter_excludes_unknown_dimensions(settings, db, sample_tree):
         max_size=1024,
     )
     assert all(card.kind != "spine" for card in cards)
+
+
+def test_search_api_accepts_kinds_and_size_filters(
+    settings, db, sample_tree, fake_embedder, vector_store
+):
+    _seed_vectors(settings, db, vector_store, sample_tree)
+    app = create_app(settings)
+    app.state.vectors = vector_store
+    app.state.embedder = fake_embedder
+    client = TestClient(app)
+
+    response = client.post(
+        "/api/search",
+        json={
+            "query": "任意",
+            "filters": {"kinds": ["spine"], "min_size": 512, "max_size": 512},
+        },
+        headers={"X-AssetFinder-Token": settings.token},
+    )
+    assert response.status_code == 200
+    assert [item["kind"] for item in response.json()["items"]] == ["spine"]
+
+
+def test_search_api_rejects_invalid_kind_and_size_range(
+    settings, db, sample_tree
+):
+    client = TestClient(create_app(settings))
+    headers = {"X-AssetFinder-Token": settings.token}
+
+    invalid_kind = client.post(
+        "/api/search",
+        json={"query": "任意", "filters": {"kinds": ["png"]}},
+        headers=headers,
+    )
+    assert invalid_kind.status_code == 400
+    assert invalid_kind.json()["detail"]["code"] == "invalid_kind"
+
+    invalid_range = client.post(
+        "/api/search",
+        json={"query": "任意", "filters": {"min_size": 512, "max_size": 64}},
+        headers=headers,
+    )
+    assert invalid_range.status_code == 400
+    assert invalid_range.json()["detail"]["code"] == "invalid_size_range"

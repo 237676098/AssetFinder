@@ -16,8 +16,11 @@ VALID_KINDS = {"all", "image", "apng", "spine"}
 
 class SearchFiltersBody(BaseModel):
     kind: str = "all"
+    kinds: list[str] | None = None
     workspace_id: str | None = None
     only_ready: bool = False
+    min_size: int | None = None
+    max_size: int | None = None
 
 
 class SearchBody(BaseModel):
@@ -31,6 +34,34 @@ class SearchBody(BaseModel):
 
 def _bad(code: str, message: str) -> HTTPException:
     return HTTPException(status_code=400, detail={"code": code, "message": message})
+
+
+def _normalize_kinds(filters: SearchFiltersBody) -> frozenset[str] | None:
+    if filters.kinds is not None:
+        invalid = [
+            kind for kind in filters.kinds if kind not in VALID_KINDS or kind == "all"
+        ]
+        if invalid:
+            raise _bad("invalid_kind", f"不支持的素材类型：{invalid[0]}")
+        return frozenset(filters.kinds) if filters.kinds else None
+    if filters.kind == "all":
+        return None
+    if filters.kind not in VALID_KINDS:
+        raise _bad("invalid_kind", f"不支持的素材类型：{filters.kind}")
+    return frozenset({filters.kind})
+
+
+def _validate_size_range(filters: SearchFiltersBody) -> None:
+    if filters.min_size is not None and filters.min_size < 0:
+        raise _bad("invalid_size_range", "min_size 不能为负数")
+    if filters.max_size is not None and filters.max_size < 0:
+        raise _bad("invalid_size_range", "max_size 不能为负数")
+    if (
+        filters.min_size is not None
+        and filters.max_size is not None
+        and filters.min_size > filters.max_size
+    ):
+        raise _bad("invalid_size_range", "min_size 不能大于 max_size")
 
 
 def _embedder(request: Request):
@@ -72,8 +103,8 @@ def _search_page(db, vectors, embedder, request: SearchRequest, caption_vectors=
 
 @router.post("/api/search")
 def search(body: SearchBody, request: Request) -> dict:
-    if body.filters.kind not in VALID_KINDS:
-        raise _bad("invalid_kind", f"不支持的素材类型：{body.filters.kind}")
+    kinds = _normalize_kinds(body.filters)
+    _validate_size_range(body.filters)
     if body.weights not in {"image", "balanced"}:
         raise _bad("invalid_weights", f"不支持的匹配权重：{body.weights}")
 
@@ -104,13 +135,11 @@ def search(body: SearchBody, request: Request) -> dict:
             image_vector=image_vector,
             text_weight=text_weight,
             filters=SearchFilters(
-                kinds=(
-                    None
-                    if body.filters.kind == "all"
-                    else frozenset({body.filters.kind})
-                ),
+                kinds=kinds,
                 workspace_id=body.filters.workspace_id,
                 only_ready=body.filters.only_ready,
+                min_size=body.filters.min_size,
+                max_size=body.filters.max_size,
             ),
             limit=limit,
             offset=offset,
