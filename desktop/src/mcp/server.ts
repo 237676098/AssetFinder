@@ -143,10 +143,13 @@ export function createServer(options: { runtimeFile?: string } = {}): McpServer 
           has_thumbnail: Boolean(card.thumb_url),
         }));
 
-        const thumbnails = await Promise.all(
+        const thumbnailResults = await Promise.allSettled(
           page.items.map(async (card) =>
             card.thumb_url ? requestThumbnail(runtime, card.id) : null,
           ),
+        );
+        const thumbnails = thumbnailResults.map((result) =>
+          result.status === "fulfilled" ? result.value : null,
         );
 
         thumbnails.forEach((thumbnail, index) => {

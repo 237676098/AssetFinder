@@ -9,6 +9,10 @@ export interface TrayIconInput {
   platform: NodeJS.Platform;
 }
 
+export function canShowWindow(engineReady: boolean): boolean {
+  return engineReady;
+}
+
 export function trayIconPath(input: TrayIconInput): string {
   const filename = input.platform === "darwin" ? "trayTemplate.png" : "tray.png";
   return input.isPackaged

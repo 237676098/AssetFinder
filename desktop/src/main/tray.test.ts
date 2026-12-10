@@ -2,7 +2,14 @@
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { trayIconPath } from "./tray";
+import { canShowWindow, trayIconPath } from "./tray";
+
+describe("canShowWindow", () => {
+  it("waits for the engine and IPC before creating a window", () => {
+    expect(canShowWindow(false)).toBe(false);
+    expect(canShowWindow(true)).toBe(true);
+  });
+});
 
 describe("trayIconPath", () => {
   it("uses resources/tray.png in development", () => {

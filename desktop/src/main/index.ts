@@ -6,12 +6,13 @@ import type { Tray } from "electron";
 import { startEngine, type EngineHandle } from "./engine";
 import { registerIpc } from "./ipc";
 import { removeRuntimeFile, writeRuntimeFile } from "./runtime";
-import { createTray } from "./tray";
+import { canShowWindow, createTray } from "./tray";
 
 let engineHandle: EngineHandle | null = null;
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let isQuitting = false;
+let engineReady = false;
 let closeHintShown = false;
 
 function showCloseHint(): void {
@@ -25,6 +26,9 @@ function showCloseHint(): void {
 }
 
 function showWindow(): void {
+  if (!canShowWindow(engineReady)) {
+    return;
+  }
   if (!mainWindow) {
     createWindow();
     return;
@@ -37,6 +41,9 @@ function showWindow(): void {
 }
 
 function createWindow(): void {
+  if (mainWindow) {
+    return;
+  }
   mainWindow = new BrowserWindow({
     width: 1440,
     height: 900,
@@ -96,6 +103,7 @@ if (!gotLock) {
       engineHandle = await startEngine();
       await writeRuntimeFile(engineHandle);
       registerIpc(engineHandle);
+      engineReady = true;
       createWindow();
       tray = await createTray({
         onShow: showWindow,

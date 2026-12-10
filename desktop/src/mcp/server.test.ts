@@ -17,34 +17,66 @@ afterEach(async () => {
   }
 });
 
-async function harness(): Promise<Client> {
+interface HarnessOptions {
+  thumbStatus?: number;
+  extraItem?: boolean;
+}
+
+async function harness(options: HarnessOptions = {}): Promise<Client> {
+  const items = [
+    {
+      id: "a1",
+      kind: "image",
+      display_name: "a",
+      primary_path: "D:/lib/a.png",
+      width: 64,
+      height: 64,
+      caption: "红色方块",
+      score: 0.9,
+      thumb_url: "/api/assets/a1/thumb",
+    },
+    ...(options.extraItem
+      ? [
+          {
+            id: "a2",
+            kind: "image",
+            display_name: "b",
+            primary_path: "D:/lib/b.png",
+            width: 64,
+            height: 64,
+            caption: "蓝色方块",
+            score: 0.8,
+            thumb_url: "/api/assets/a2/thumb",
+          },
+        ]
+      : []),
+  ];
+
   const engine = createHttpServer((req, res) => {
     if (req.url === "/api/search") {
       res.setHeader("content-type", "application/json");
       res.end(
         JSON.stringify({
-          items: [
-            {
-              id: "a1",
-              kind: "image",
-              display_name: "a",
-              primary_path: "D:/lib/a.png",
-              width: 64,
-              height: 64,
-              caption: "红色方块",
-              score: 0.9,
-              thumb_url: "/api/assets/a1/thumb",
-            },
-          ],
-          total: 1,
+          items,
+          total: items.length,
           semantic: true,
         }),
       );
       return;
     }
     if (req.url === "/api/assets/a1/thumb") {
+      if (options.thumbStatus && options.thumbStatus >= 400) {
+        res.statusCode = options.thumbStatus;
+        res.end();
+        return;
+      }
       res.setHeader("content-type", "image/webp");
       res.end(Buffer.from([1, 2, 3]));
+      return;
+    }
+    if (req.url === "/api/assets/a2/thumb") {
+      res.setHeader("content-type", "image/webp");
+      res.end(Buffer.from([4, 5, 6]));
       return;
     }
     res.statusCode = 404;
@@ -98,6 +130,26 @@ describe("search_assets", () => {
       has_thumbnail: true,
     });
     expect(content.some((block) => block.type === "image")).toBe(true);
+  });
+
+  it("keeps the text result when one thumbnail fails", async () => {
+    const client = await harness({ thumbStatus: 500, extraItem: true });
+    const result = await client.callTool({
+      name: "search_assets",
+      arguments: { query: "方块", limit: 5 },
+    });
+
+    expect(result.isError).toBeFalsy();
+    const content = result.content as Array<{ type: string; text?: string }>;
+    const text = content[0];
+    if (text.type !== "text" || !text.text) {
+      throw new Error("expected text");
+    }
+    const payload = JSON.parse(text.text);
+    expect(payload.items).toHaveLength(2);
+    expect(payload.items[0].has_thumbnail).toBe(false);
+    expect(payload.items[1].has_thumbnail).toBe(true);
+    expect(content.filter((block) => block.type === "image")).toHaveLength(1);
   });
 
   it("normalizes png to image and rejects unknown types", () => {
