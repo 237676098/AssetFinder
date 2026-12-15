@@ -3,7 +3,7 @@
 ## 1. 总体
 
 - 可读性第一；宁可多一个语义清晰的模块，不要一个包揽所有逻辑的大文件。
-- 不造轮子：优先使用成熟库（Pillow、watchdog、LanceDB、Ant Design）。
+- 不造轮子：优先使用成熟库（Pillow、watchdog、sqlite-vec、Ant Design）。
 - 相关逻辑放在一起；按业务环节分目录（`indexing/`、`search/`、`models/`），不要按技术层平铺。
 - 不留废弃代码、过时注释、错误描述；重构时同步删除旧路径。
 - 文档先行：规范、架构、开发说明放在 `docs/`。

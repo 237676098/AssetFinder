@@ -15,7 +15,7 @@ pnpm --dir desktop install
 npm --prefix services/spine-render install
 ```
 
-首次安装会下载 CPU 版 PyTorch（约 200MB）与 LanceDB 依赖。若 `cn-clip` 或 LanceDB 在目标平台安装失败，先停止并报告，不要自行替换模型/向量方案。
+首次安装会下载 CPU 版 PyTorch（约 200MB）与 sqlite-vec 依赖。若 `cn-clip` 或 `sqlite-vec` 在目标平台安装失败，先停止并报告，不要自行替换模型/向量方案。
 
 ## 3. 启动
 
@@ -89,6 +89,8 @@ MCP 与托盘的端到端验收：
 - 文本召回不使用文件名/路径；未完成 VLM 标注的素材只能依赖 CLIP 视觉向量。VLM 覆盖率与标注质量决定文本检索上限。
 - `caption_version` 迁移会清理依赖文件名/目录名的旧 caption 和旧 VLM 标注；升级后需要在设置页重新标注。
 - benchmark 的 `expect` 目前以文件名 pattern 作为标注来源，只适合做回归；语义验收应改成人工/视觉确认的 asset id 真值。
+- 向量检索使用 sqlite-vec 的 `vec0` 暴力 KNN，适合 10 万～30 万资产；百万级规模需要重新评估 ANN 索引方案。
+- 升级到 SQLite 向量存储后，旧版向量存储目录会在首次启动自动删除；历史 caption 向量不迁移（caption 模式默认关闭）。
 - 安装包包含 llama.cpp（MIT）Vulkan 运行时，但不含模型文件。
 - VLM 全库标注耗时取决于 GPU/CPU；CPU 可能数小时。标注期间可暂停，搜索仍可用。
 
@@ -110,7 +112,7 @@ uv run --project engine python scripts/package_app.py
 
 脚本依次执行：
 
-1. PyInstaller onedir 打包 Python 引擎到 `build/engine/assetfinder-engine`；
+1. PyInstaller onedir 打包 Python 引擎到 `build/engine/assetfinder-engine`；需通过 `--collect-binaries sqlite_vec` 收集 `vec0` 原生库，打包后确认产物中存在 `vec0.dll`（其他平台为对应动态库），否则向量表无法加载；
 2. 复制本机 `node` 到 `build/node`；
 3. 构建 Electron 壳并生成 `desktop/dist/AssetFinder-<version>-setup.exe`。
 
@@ -178,7 +180,7 @@ MCP 与托盘额外验证：
 - 以图搜图：查询耗时约 31–45ms。
 - 浏览首屏：约 19ms。
 
-性能修正：LanceDB 逐条 upsert 会产生大量小 fragment，索引结束后必须调用 `optimize()` 合并；检索结果改为单次批量水合 `get_asset_cards()`，避免每条结果打开一次 SQLite 连接。文本查询向量增加 256 条 LRU 缓存。
+性能修正：向量写入改为按批（索引每 256 条、补算每 200 条）在单事务中先删旧向量再插入，避免逐条写入放大；检索结果改为单次批量水合 `get_asset_cards()` 并按当前资产元数据最终过滤，避免每条结果打开一次 SQLite 连接。文本查询向量增加 256 条 LRU 缓存。
 
 结构化语义层（Phase 2 第一步）：`scripts/classify_facets.py` 用现有 CLIP 图像向量做零样本分类，并融合名称/目录词法先验（家具、角色、UI、背景、特效等），为每个资产写入 `placement/category/color/style` facets（需模型已下载）。查询侧 `query_planner.py` 提取空间/类别/颜色词并生成扩展，检索时对 facet 命中做软加权。
 

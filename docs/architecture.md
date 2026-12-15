@@ -27,8 +27,7 @@ Codex / Claude Code ── stdio ──> assetfinder-mcp ── HTTP ──> 引
 
 | 路径 | 内容 |
 | --- | --- |
-| `assetfinder.db` | SQLite（WAL）：目录、资产、文件指纹、设置 |
-| `lance/` | LanceDB 向量表 |
+| `assetfinder.db` | SQLite（WAL）：目录、资产、文件指纹、设置，以及 `asset_vectors` / `caption_vectors` 向量表（sqlite-vec） |
 | `thumbnails/` | 256px WebP 卡片缩略图 |
 | `previews/` | Spine 图集预览拼图 |
 | `models/` | 下载的 CLIP 与 VLM 模型文件 |
@@ -38,12 +37,11 @@ Codex / Claude Code ── stdio ──> assetfinder-mcp ── HTTP ──> 引
 
 ## 3. 存储职责
 
-- **SQLite**：资产元数据、workspace 配置、文件级指纹、检索关键词与浏览分页。关键词匹配用 `LIKE`（数万条规模足够快，且规避中文 trigram 两字词问题）。
-- **LanceDB**：`assets` 表存图像向量；`captions` 表存 VLM caption 文本向量；标量过滤均下推到 LanceDB。
+- **SQLite**：资产元数据、workspace 配置、文件级指纹、检索关键词与浏览分页；同时通过 sqlite-vec 的 `vec0` 虚表存储向量。`asset_vectors` 存图像向量，`caption_vectors` 存 VLM caption 文本向量，均为 512 维 cosine 距离，`workspace_id` 作为分区键，`kind` / `status` 作为可过滤元数据列。关键词匹配用 `LIKE`（数万条规模足够快，且规避中文 trigram 两字词问题）。
 - **Spine 元数据**：只认 atlas 里显式的 `pma` 声明；没有声明时统一按非预乘处理，不读取 Cocos meta、也不做像素推断。详情页可手动切换。
 - **Spine 缩略图**：Canvas 渲染使用三角形路径，覆盖 `MeshAttachment`。选帧遍历全部动画（名字用“包含”匹配 `idle/run/walk/fly`，支持 `L4idle`、`idle2H` 这类前缀/后缀），每个动画多点采样，setup pose 永远作为候选，最多 64 帧；用 160px 小图计算 alpha/包围盒，优先 `idle/run/walk/fly/setup` 且不透明度达到最大值 90% 的帧，否则取最大 alpha。结果写入 `render_alpha` / `render_max_alpha`，用于完整性评测。
 - **文本字段**：索引期 caption 只保留素材类型与 Spine 结构名（动画/皮肤/插槽），**不拼文件名、目录名**；语义描述完全交给 VLM。文件名/路径只用于展示与定位，不参与召回。
-- **一致性**：先写预览文件 → 单事务写 SQLite → 写 LanceDB。LanceDB 失败则回滚 SQLite 行；崩溃后的恢复依赖下次启动的增量扫描与 `embedding_version IS NULL` 补算。
+- **一致性**：先写预览文件 → 单事务写 SQLite 元数据 → 单事务批量写入向量（先删旧向量再插入）→ 写 `embedding_version`。向量写入失败时不写 `embedding_version`；崩溃后的恢复依赖下次启动的增量扫描与 `embedding_version IS NULL` 补算，不维护额外的自愈表。升级到 sqlite-vec 后的首次启动会删除旧版向量存储目录、清空全部 `embedding_version` 并触发一次全量补算。
 
 ## 4. 索引数据流
 
@@ -51,12 +49,12 @@ Codex / Claude Code ── stdio ──> assetfinder-mcp ── HTTP ──> 引
 workspace 新增/启用 → IndexService.request_scan → TaskCenter（串行组 index，按 workspace 去重）
           → Pipeline: discover → process → finalize
 discover: discover_workspace（目录分类/Spine 聚合/排除规则/跳过符号链接；不打开普通图片）
-process:  对比 asset_files → 未变化跳过 → 解析/缩略图/Spine 渲染/CLIP 向量 → SQLite + LanceDB
-finalize: 清理删除项 → LanceDB optimize → 更新扫描时间
+process:  对比 asset_files → 未变化跳过 → 解析/缩略图/Spine 渲染/CLIP 向量 → 元数据写 SQLite + 向量按批（256 条）写 asset_vectors
+finalize: 清理删除项（SQLite、向量、缩略图/预览文件） → 更新扫描时间
           → TaskContext 上报阶段/当前素材/进度；TaskCenter 节流推送 activity
 ```
 
-- 索引是 `index_scan` 任务：发现阶段上报已扫描文件数，处理阶段上报素材 done/total、当前素材与子步骤（parse/thumbnail/spine_render/embed/save），收尾阶段显示 cleanup/optimize。
+- 索引是 `index_scan` 任务：发现阶段上报已扫描文件数，处理阶段上报素材 done/total、当前素材与子步骤（parse/thumbnail/spine_render/save/embed），收尾阶段显示 cleanup。
 - 同一素材库同一时刻只跑一个扫描；运行期间的新请求只排队一个后续扫描，已排队任务按 workspace 去重。删除素材库先取消其任务、等待退出后再删库。
 - 发现阶段每约 1000 个条目检查暂停/取消；APNG 只在新索引阶段判定，避免大目录发现阶段逐文件打开 PNG。
 - watchdog 监听启用目录，500ms 防抖。Windows 下从 `ReadDirectoryChangesW` 掩码中移除 `FILE_NOTIFY_CHANGE_LAST_ACCESS`，否则索引读取源文件会被当成“修改”，导致每轮扫描后无限排队重扫。
@@ -98,17 +96,17 @@ finalize: 清理删除项 → LanceDB optimize → 更新扫描时间
 
 ## 5. 检索数据流
 
-- 文本：CLIP 文本编码 → LanceDB 图像表召回 → SQLite 水合 → 关键词命中加成/补充（命中词长度加权） → 排序分页。生产默认只匹配原始查询词与 VLM caption；拼音与字符 n-gram 查询扩展保留为诊断开关（`use_expansions` / `use_keyword_ngrams`），默认关闭——去掉文件名后扩展词会引入噪声（benchmark 已对比）。**文件名与路径不参与召回**，不再维护手写同义词表。
+- 文本：CLIP 文本编码 → SQLite `asset_vectors` 的 `vec0` KNN 召回（Top 200）→ SQLite 水合并按当前资产元数据最终过滤 → 关键词命中加成/补充（命中词长度加权） → 排序分页。生产默认只匹配原始查询词与 VLM caption；拼音与字符 n-gram 查询扩展保留为诊断开关（`use_expansions` / `use_keyword_ngrams`），默认关闭——去掉文件名后扩展词会引入噪声（benchmark 已对比）。**文件名与路径不参与召回**，不再维护手写同义词表。
 - 图片：搜索框直接粘贴剪贴板图片上传编码进内存缓存 → 图像向量检索；图文同时存在时 `0.65 * image + 0.35 * text`（“图文并重”为 0.5/0.5）。
 - 空查询：SQLite 按 `indexed_at DESC` 分页浏览。
-- 类型切换（全部 / 图片 / APNG / Spine）只过滤检索结果，不改变索引；普通搜索把 `kind` 下推到 LanceDB，相似搜索从同一组 filters 读取。
+- 类型切换（全部 / 图片 / APNG / Spine）只过滤检索结果，不改变索引；`kind` 作为 `vec0` 元数据列下推到 KNN 查询，相似搜索从同一组 filters 读取。
 - 已禁用 workspace 的资产永远不参与检索与总数。
 
 ### MCP 只读检索
 
 - 第一版只暴露一个工具 `search_assets`，通过 stdio 桥转调 `POST /api/search`；参数为 `query`、`types`、`min_size`、`max_size`、`limit`。
 - `types` 支持多选；`png/jpg/jpeg/webp` 归一化为 `image`。尺寸按像素长边 `max(width, height)` 闭区间过滤；未记录宽高的素材在设置边界时排除。
-- 引擎 `POST /api/search` 增加 `filters.kinds` 与 `filters.min_size/max_size`，SQLite 路径精确过滤，语义路径从 Top 200 候选中过滤；不修改 LanceDB 表结构。
+- 引擎 `POST /api/search` 增加 `filters.kinds` 与 `filters.min_size/max_size`，SQLite 路径精确过滤，语义路径从 Top 200 候选中按当前资产元数据过滤。
 - 返回文本 JSON（类型、扩展名、绝对路径、宽高、caption、分数）与 256px WebP 缩略图 image content；不返回带 token 的 URL。
 - 只读；应用退出后工具返回“AssetFinder 未运行”。
 
@@ -121,7 +119,7 @@ finalize: 清理删除项 → LanceDB optimize → 更新扫描时间
 - 输出结构化 JSON（主体、类别、摆放、可供性、风格、颜色、场景、视角、caption、tags、confidence），写入 `meta.vlm` 和 `caption`。
 - 置信度 ≥ 0.45 时把 placement/category/color/style 合并进 `meta.facets`，参与现有 facet 软加权；低置信度只保留 caption 关键词。
 - 标注任务可暂停/继续/停止；资源重新索引时旧标注会失效并重新排队。
-- 当前使用 caption 关键词与结构化 facet；caption 文本向量保留在独立 LanceDB `captions` 表，但搜索默认 `caption_mode=off`，benchmark 显示当前 caption 向量会污染排序，待质量门槛通过后再启用。
+- 当前使用 caption 关键词与结构化 facet；caption 文本向量写入 SQLite 的 `caption_vectors`（`vec0` 表），但搜索默认 `caption_mode=off`，benchmark 显示当前 caption 向量会污染排序，待质量门槛通过后再启用。
 - `caption_version` 迁移会一次性清理依赖文件名/目录名的旧 caption 与旧 VLM 标注；升级后需要重新标注。
 
 ### 网格悬停预览
