@@ -283,11 +283,13 @@ def update_asset_meta(db: Database, asset_id: str, meta: dict) -> None:
         )
 
 
-def mark_embedded(db: Database, asset_id: str, version: str) -> None:
+def mark_embedded_many(db: Database, asset_ids: Sequence[str], version: str) -> None:
+    if not asset_ids:
+        return
     with db.connect() as conn:
-        conn.execute(
+        conn.executemany(
             "update assets set embedding_version = ? where id = ?",
-            (version, asset_id),
+            [(version, asset_id) for asset_id in asset_ids],
         )
 
 

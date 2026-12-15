@@ -13,7 +13,7 @@ from ..core.assets_store import (
     asset_files_of,
     delete_assets,
     list_assets_of_workspace,
-    mark_embedded,
+    mark_embedded_many,
     save_asset,
 )
 from ..core.db import Database
@@ -50,6 +50,7 @@ from .thumbnails import (
 logger = logging.getLogger(__name__)
 
 INDEX_VERSION = "2026-12-09-spine-frame-v2"
+EMBED_BATCH_SIZE = 256
 
 
 @dataclass
@@ -111,34 +112,52 @@ class IndexPipeline:
             and getattr(self._embedder, "ready", False)
         )
 
-    def embed_asset(self, record: AssetRecord) -> bool:
-        if not self.embedder_ready or not record.thumbnail_key:
-            return False
-        thumbnail = self._settings.thumbnails_dir / record.thumbnail_key
-        if not thumbnail.is_file():
-            return False
-        try:
-            with Image.open(thumbnail) as image:
-                vector = self._embedder.encode_image(image.convert("RGB"))
-            self._vectors.upsert(
-                [
+    def embed_assets(self, records: Sequence[AssetRecord]) -> int:
+        if self._vectors is None:
+            return 0
+        rows: list[VectorRow] = []
+        if self.embedder_ready:
+            for record in records:
+                if not record.thumbnail_key:
+                    continue
+                thumbnail = self._settings.thumbnails_dir / record.thumbnail_key
+                if not thumbnail.is_file():
+                    continue
+                try:
+                    with Image.open(thumbnail) as image:
+                        vector = self._embedder.encode_image(image.convert("RGB"))
+                except Exception:
+                    logger.exception("资产向量化失败：%s", record.primary_path)
+                    continue
+                rows.append(
                     VectorRow(
-                        asset_id=record.id,
-                        workspace_id=record.workspace_id,
-                        kind=record.kind,
-                        status=record.status,
-                        vector=vector,
+                        record.id,
+                        record.workspace_id,
+                        record.kind,
+                        record.status,
+                        vector,
                     )
-                ]
-            )
-            mark_embedded(self._db, record.id, EMBEDDING_VERSION)
-            return True
+                )
+        remove_ids = [record.id for record in records]
+        try:
+            self._vectors.upsert(rows, remove_ids=remove_ids)
         except Exception:
-            logger.exception("资产向量化失败：%s", record.primary_path)
-            return False
+            logger.exception("向量批量写入失败：%s 条", len(records))
+            return 0
+        if self._caption_vectors is not None:
+            try:
+                self._caption_vectors.delete(remove_ids)
+            except Exception:
+                logger.exception("caption 向量清理失败：%s 条", len(remove_ids))
+        mark_embedded_many(self._db, [row.asset_id for row in rows], EMBEDDING_VERSION)
+        return len(rows)
+
+    def embed_asset(self, record: AssetRecord) -> bool:
+        """临时兼容补算的逐条调用；Task 6 改为批量后删除。"""
+        return self.embed_assets([record]) == 1
 
     def optimize_vectors(self) -> None:
-        """SQLite 不需要 compact；保留空实现兼容尚未改批量的补算。"""
+        """SQLite 不需要 compact；Task 6 删除。"""
 
     def run(self, task: TaskContext, workspace: Workspace) -> None:
         state = IndexRun(workspace=workspace)
@@ -185,6 +204,7 @@ class IndexPipeline:
         task.set_controls(can_pause=True, can_cancel=True)
         task.set_total(len(run.assets))
 
+        pending: list[AssetRecord] = []
         for discovered_asset in run.assets:
             task.checkpoint()
             task.set_item(discovered_asset.display_name)
@@ -239,26 +259,21 @@ class IndexPipeline:
                         run.added += 1
                     else:
                         run.updated += 1
-                    unchanged = current is not None and _files_match(
-                        run.existing_files[current_id], stats
-                    )
-                    if (
-                        unchanged
-                        and current.embedding_version
-                        and discovered_asset.kind != "spine"
-                    ):
-                        mark_embedded(
-                            self._db, current_id, current.embedding_version
-                        )
-                    else:
-                        task.set_step("embed")
-                        self.embed_asset(record)
                 self._publish("asset_changed", {"asset_id": current_id})
+                pending.append(record)
+                if len(pending) >= EMBED_BATCH_SIZE:
+                    task.set_step("embed")
+                    self.embed_assets(pending)
+                    pending.clear()
 
             if failure is not None:
                 run.failed += 1
                 task.add_failed()
             task.advance()
+
+        if pending:
+            task.set_step("embed")
+            self.embed_assets(pending)
 
     def _finalize(self, run: IndexRun, task: TaskContext) -> None:
         task.set_controls(can_pause=False, can_cancel=True)
@@ -279,10 +294,6 @@ class IndexPipeline:
             run.deleted = len(deleted_ids)
 
         set_str(self._db, "index_version", INDEX_VERSION)
-        if self._vectors is not None:
-            task.set_step("optimize")
-            task.checkpoint()
-            self.optimize_vectors()
         touch_workspace_scan(self._db, run.workspace.id, time.time())
 
     def _build_record(
@@ -487,5 +498,3 @@ class IndexPipeline:
         (self._settings.thumbnails_dir / f"{asset_id_}.webp").unlink(missing_ok=True)
         (self._settings.previews_dir / f"{asset_id_}.png").unlink(missing_ok=True)
         (self._settings.renders_dir / f"{asset_id_}.png").unlink(missing_ok=True)
-        if self._caption_vectors is not None:
-            self._caption_vectors.delete([asset_id_])

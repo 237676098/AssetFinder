@@ -6,8 +6,10 @@ from assetfinder.core.tasks import TaskSpec
 from assetfinder.core.workspaces import add_workspace, get_workspace
 from assetfinder.indexing.fingerprint import asset_id
 from assetfinder.indexing.pipeline import IndexPipeline
+from assetfinder.search.embedder import EMBEDDING_VERSION
 from fastapi.testclient import TestClient
 from PIL import Image
+from support import scan_workspace_sync
 
 
 def _pipeline(settings, db, events=None):
@@ -209,12 +211,13 @@ def test_scan_reports_current_item_and_step(
     reached = threading.Event()
     release = threading.Event()
 
-    def slow_embed(record):
+    def slow_embed(records):
         reached.set()
         release.wait(2)
-        return False
+        return 0
 
-    monkeypatch.setattr(pipeline, "embed_asset", slow_embed)
+    monkeypatch.setattr(pipeline, "embed_assets", slow_embed)
+    monkeypatch.setattr("assetfinder.indexing.pipeline.EMBED_BATCH_SIZE", 1)
     ctx = task_center.submit(
         TaskSpec(
             kind="index_scan",
@@ -238,12 +241,13 @@ def test_scan_can_be_canceled(settings, db, sample_tree, task_center, monkeypatc
     reached = threading.Event()
     release = threading.Event()
 
-    def slow_embed(record):
+    def slow_embed(records):
         reached.set()
         release.wait(2)
-        return False
+        return 0
 
-    monkeypatch.setattr(pipeline, "embed_asset", slow_embed)
+    monkeypatch.setattr(pipeline, "embed_assets", slow_embed)
+    monkeypatch.setattr("assetfinder.indexing.pipeline.EMBED_BATCH_SIZE", 1)
     ctx = task_center.submit(
         TaskSpec(
             kind="index_scan",
@@ -257,3 +261,89 @@ def test_scan_can_be_canceled(settings, db, sample_tree, task_center, monkeypatc
     release.set()
     assert task_center.wait_until_terminal(ctx.id, 10)
     assert _task(task_center, ctx.id)["state"] == "canceled"
+
+
+def test_batch_embedding_writes_once(
+    settings, db, sample_tree, fake_embedder, vector_store, monkeypatch
+):
+    pipeline = IndexPipeline(
+        db,
+        settings,
+        lambda *_: None,
+        vectors=vector_store,
+        embedder=fake_embedder,
+    )
+    ws = add_workspace(db, str(sample_tree))
+    calls = []
+    original = vector_store.upsert
+
+    def spy(rows, remove_ids=()):
+        calls.append((len(rows), list(remove_ids)))
+        return original(rows, remove_ids=remove_ids)
+
+    monkeypatch.setattr(vector_store, "upsert", spy)
+    scan_workspace_sync(pipeline, db, ws.id)
+
+    assert len(calls) == 1
+    assert calls[0][0] == 4
+    assert len(calls[0][1]) == 4
+    with db.connect() as conn:
+        versions = [row[0] for row in conn.execute("select embedding_version from assets")]
+    assert versions and all(version == EMBEDDING_VERSION for version in versions)
+
+
+def test_reindex_error_removes_stale_vector(
+    settings, db, sample_tree, fake_embedder, vector_store
+):
+    pipeline = IndexPipeline(
+        db,
+        settings,
+        lambda *_: None,
+        vectors=vector_store,
+        embedder=fake_embedder,
+    )
+    ws = add_workspace(db, str(sample_tree))
+    scan_workspace_sync(pipeline, db, ws.id)
+    target_id = asset_id(ws.id, sample_tree / "a.png")
+    assert vector_store.get_vector(target_id) is not None
+
+    (sample_tree / "a.png").write_bytes(b"not an image")
+    scan_workspace_sync(pipeline, db, ws.id)
+
+    assert vector_store.get_vector(target_id) is None
+    with db.connect() as conn:
+        row = conn.execute(
+            "select status, embedding_version from assets where id = ?", (target_id,)
+        ).fetchone()
+    assert row["status"] == "error"
+    assert row["embedding_version"] is None
+    assert len(vector_store.all_vectors()) == 3
+
+
+def test_vector_write_failure_keeps_mark_null(
+    settings, db, sample_tree, fake_embedder, vector_store, monkeypatch
+):
+    pipeline = IndexPipeline(
+        db,
+        settings,
+        lambda *_: None,
+        vectors=vector_store,
+        embedder=fake_embedder,
+    )
+    ws = add_workspace(db, str(sample_tree))
+    scan_workspace_sync(pipeline, db, ws.id)
+    target_id = asset_id(ws.id, sample_tree / "b.jpg")
+
+    Image.new("RGB", (64, 64), "green").save(sample_tree / "b.jpg")
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(vector_store, "upsert", fail)
+    scan_workspace_sync(pipeline, db, ws.id)
+
+    with db.connect() as conn:
+        row = conn.execute(
+            "select embedding_version from assets where id = ?", (target_id,)
+        ).fetchone()
+    assert row["embedding_version"] is None
