@@ -41,7 +41,7 @@ Codex / Claude Code ── stdio ──> assetfinder-mcp ── HTTP ──> 引
 - **Spine 元数据**：只认 atlas 里显式的 `pma` 声明；没有声明时统一按非预乘处理，不读取 Cocos meta、也不做像素推断。详情页可手动切换。
 - **Spine 缩略图**：Canvas 渲染使用三角形路径，覆盖 `MeshAttachment`。选帧遍历全部动画（名字用“包含”匹配 `idle/run/walk/fly`，支持 `L4idle`、`idle2H` 这类前缀/后缀），每个动画多点采样，setup pose 永远作为候选，最多 64 帧；用 160px 小图计算 alpha/包围盒，优先 `idle/run/walk/fly/setup` 且不透明度达到最大值 90% 的帧，否则取最大 alpha。结果写入 `render_alpha` / `render_max_alpha`，用于完整性评测。
 - **文本字段**：索引期 caption 只保留素材类型与 Spine 结构名（动画/皮肤/插槽），**不拼文件名、目录名**；语义描述完全交给 VLM。文件名/路径只用于展示与定位，不参与召回。
-- **一致性**：先写预览文件 → 单事务写 SQLite 元数据 → 单事务批量写入向量（先删旧向量再插入）→ 写 `embedding_version`。向量写入失败时不写 `embedding_version`；崩溃后的恢复依赖下次启动的增量扫描与 `embedding_version IS NULL` 补算，不维护额外的自愈表。升级到 sqlite-vec 后的首次启动会删除旧版向量存储目录、清空全部 `embedding_version` 并触发一次全量补算。
+- **一致性**：先写预览文件 → 单事务写 SQLite 元数据 → 单事务批量写入向量（先删旧向量再插入）→ 写 `embedding_version`。向量写入失败时不写 `embedding_version`；崩溃后的恢复依赖下次启动的增量扫描与 `embedding_version IS NULL` 补算，不维护额外的自愈表。升级到 sqlite-vec 后的首次启动会删除旧版向量存储目录、清空全部 `embedding_version`（清空标记，模型就绪后由补算执行）；旧目录删除失败会记录日志并在下次启动重试。
 
 ## 4. 索引数据流
 
@@ -96,7 +96,7 @@ finalize: 清理删除项（SQLite、向量、缩略图/预览文件） → 更�
 
 ## 5. 检索数据流
 
-- 文本：CLIP 文本编码 → SQLite `asset_vectors` 的 `vec0` KNN 召回（Top 200）→ SQLite 水合并按当前资产元数据最终过滤 → 关键词命中加成/补充（命中词长度加权） → 排序分页。生产默认只匹配原始查询词与 VLM caption；拼音与字符 n-gram 查询扩展保留为诊断开关（`use_expansions` / `use_keyword_ngrams`），默认关闭——去掉文件名后扩展词会引入噪声（benchmark 已对比）。**文件名与路径不参与召回**，不再维护手写同义词表。
+- 文本：CLIP 文本编码 → SQLite `asset_vectors` 的 `vec0` KNN 召回（默认 Top 200，分页时按 offset+limit 扩大）→ SQLite 水合并按当前资产元数据最终过滤 → 关键词命中加成/补充（命中词长度加权） → 排序分页。生产默认只匹配原始查询词与 VLM caption；拼音与字符 n-gram 查询扩展保留为诊断开关（`use_expansions` / `use_keyword_ngrams`），默认关闭——去掉文件名后扩展词会引入噪声（benchmark 已对比）。**文件名与路径不参与召回**，不再维护手写同义词表。
 - 图片：搜索框直接粘贴剪贴板图片上传编码进内存缓存 → 图像向量检索；图文同时存在时 `0.65 * image + 0.35 * text`（“图文并重”为 0.5/0.5）。
 - 空查询：SQLite 按 `indexed_at DESC` 分页浏览。
 - 类型切换（全部 / 图片 / APNG / Spine）只过滤检索结果，不改变索引；`kind` 作为 `vec0` 元数据列下推到 KNN 查询，相似搜索从同一组 filters 读取。
@@ -106,7 +106,7 @@ finalize: 清理删除项（SQLite、向量、缩略图/预览文件） → 更�
 
 - 第一版只暴露一个工具 `search_assets`，通过 stdio 桥转调 `POST /api/search`；参数为 `query`、`types`、`min_size`、`max_size`、`limit`。
 - `types` 支持多选；`png/jpg/jpeg/webp` 归一化为 `image`。尺寸按像素长边 `max(width, height)` 闭区间过滤；未记录宽高的素材在设置边界时排除。
-- 引擎 `POST /api/search` 增加 `filters.kinds` 与 `filters.min_size/max_size`，SQLite 路径精确过滤，语义路径从 Top 200 候选中按当前资产元数据过滤。
+- 引擎 `POST /api/search` 增加 `filters.kinds` 与 `filters.min_size/max_size`，SQLite 路径精确过滤，语义路径从默认 Top 200 候选（分页时按 offset+limit 扩大）中按当前资产元数据过滤。
 - 返回文本 JSON（类型、扩展名、绝对路径、宽高、caption、分数）与 256px WebP 缩略图 image content；不返回带 token 的 URL。
 - 只读；应用退出后工具返回“AssetFinder 未运行”。
 

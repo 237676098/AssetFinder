@@ -90,7 +90,7 @@ MCP 与托盘的端到端验收：
 - `caption_version` 迁移会清理依赖文件名/目录名的旧 caption 和旧 VLM 标注；升级后需要在设置页重新标注。
 - benchmark 的 `expect` 目前以文件名 pattern 作为标注来源，只适合做回归；语义验收应改成人工/视觉确认的 asset id 真值。
 - 向量检索使用 sqlite-vec 的 `vec0` 暴力 KNN，适合 10 万～30 万资产；百万级规模需要重新评估 ANN 索引方案。
-- 升级到 SQLite 向量存储后，旧版向量存储目录会在首次启动自动删除；历史 caption 向量不迁移（caption 模式默认关闭）。
+- 升级到 SQLite 向量存储后，旧版向量存储目录会在首次启动自动删除，删除失败会记录日志并在下次启动重试；历史 caption 向量不迁移（caption 模式默认关闭）。
 - 安装包包含 llama.cpp（MIT）Vulkan 运行时，但不含模型文件。
 - VLM 全库标注耗时取决于 GPU/CPU；CPU 可能数小时。标注期间可暂停，搜索仍可用。
 

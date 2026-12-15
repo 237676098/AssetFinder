@@ -149,7 +149,7 @@ vector_store_version = "sqlite-vec-v1"
 
 启动时如果设置值不等于当前版本：
 
-- 删除 `data_dir/lance`（旧 LanceDB 目录，派生缓存，损坏也可安全删除；删除失败只记录日志）；
+- 删除 `data_dir/lance`（旧 LanceDB 目录，派生缓存，损坏也可安全删除；删除失败只记录日志，下次启动重试）；
 - 调用 `clear_embedding_versions(db)` 清空全部 `embedding_version`；
 - 写入新的版本值；
 - 记录日志（素材数量、旧值、释放的目录）；
@@ -224,7 +224,7 @@ ORDER BY distance
   - `_process` 维护本地 `pending` 列表，达到 `EMBED_BATCH_SIZE = 256` 或流程结束时 flush。未 flush 就取消/失败时，这些素材保持空标记，由补算兜底。
   - 单个素材编码失败只记日志并跳过，不中断整批；其旧向量在本批删除。
   - 删除原 `_remove_artifacts` 中的逐条 caption 向量删除；改为在批次中 `caption_vectors.delete(batch_ids)`，避免每素材一次事务。
-- `EmbeddingBackfill`：按现有 200 条一批取记录，直接调用 `embed_assets(batch)`；成功数用于 `failed = len(batch) - success` 的失败计数。
+- `EmbeddingBackfill`：按现有 200 条一批取记录，调用 `embed_assets(batch, invalidate_captions=False)`；成功数用于 `failed = len(batch) - success` 的失败计数。补算只替换图片向量并保留 caption 向量；索引重建会使 caption 向量失效。
 - `VlmAnnotateService`：现有 64 条 caption buffer 不变；`caption_vectors.upsert` 现在是一个 SQLite 事务。
 - `mark_embedded_many(db, asset_ids, version)`：新增到 `assets_store`，一个事务内 `executemany` 更新。
 
@@ -360,6 +360,6 @@ uv run --project engine pytest engine/tests -q
 
 - 每批大小：索引 256、补算沿用 200；可根据真实吞吐调整，但要保持“一次事务多行”。
 - 是否需要连接复用/线程本地连接：当前 `Database.connect()` 每次新建连接并加载扩展；如果补算吞吐受连接开销影响，再优化，不在本期预设。
-- 删除旧 `lance/` 目录的失败处理：只记录日志并继续启动；目录本身已不再被读取，下一次启动可以重试。
+- 删除旧 `lance/` 目录的失败处理：启动时在版本判断前先尝试删除，失败只记录日志并继续启动；版本值仍写入、不重复清空 `embedding_version`，下一次启动仅重试删除遗留目录。
 - 历史 caption 向量是否补算：本期不做；caption 检索默认关闭，重新标注时会重新生成。
 - 迁移日志与活动中心文案的具体措辞。
