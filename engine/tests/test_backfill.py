@@ -1,4 +1,7 @@
-from assetfinder.core.assets_store import count_assets_without_embeddings
+from assetfinder.core.assets_store import (
+    clear_embedding_versions,
+    count_assets_without_embeddings,
+)
 from assetfinder.core.workspaces import add_workspace
 from assetfinder.indexing.backfill import EmbeddingBackfill
 from assetfinder.indexing.pipeline import IndexPipeline
@@ -77,3 +80,12 @@ def test_backfill_returns_none_when_nothing_missing(
     with db.connect() as conn:
         conn.execute("update assets set embedding_version = 'x'")
     assert EmbeddingBackfill(db, pipeline, task_center).request() is None
+
+
+def test_clear_embedding_versions_resets_every_asset(settings, db, sample_tree, vector_store):
+    _seed(settings, db, sample_tree, vector_store)
+    with db.connect() as conn:
+        conn.execute("update assets set embedding_version = 'x'")
+
+    assert clear_embedding_versions(db) == 4
+    assert count_assets_without_embeddings(db) == 4

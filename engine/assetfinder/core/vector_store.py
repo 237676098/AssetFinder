@@ -1,15 +1,20 @@
 import logging
+import shutil
 import struct
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Collection, Sequence
 
 import sqlite_vec
 
+from assetfinder.core.assets_store import clear_embedding_versions
 from assetfinder.core.db import Database
+from assetfinder.core.settings_store import get_str, set_str
 
 logger = logging.getLogger(__name__)
 
 TABLES = {"asset_vectors", "caption_vectors"}
+VECTOR_STORE_VERSION = "sqlite-vec-v1"
 
 
 @dataclass(frozen=True)
@@ -25,6 +30,28 @@ class VectorRow:
 class VectorHit:
     asset_id: str
     score: float
+
+
+def migrate_vector_store(database: Database, data_dir: Path) -> None:
+    """升级到 sqlite-vec 时删除旧 LanceDB 目录并触发一次全量补算。"""
+    old = get_str(database, "vector_store_version")
+    if old == VECTOR_STORE_VERSION:
+        return
+    legacy = data_dir / "lance"
+    if legacy.exists():
+        try:
+            shutil.rmtree(legacy)
+            logger.warning("已删除旧 LanceDB 向量目录：%s", legacy)
+        except OSError:
+            logger.exception("删除旧 LanceDB 目录失败：%s", legacy)
+    cleared = clear_embedding_versions(database)
+    set_str(database, "vector_store_version", VECTOR_STORE_VERSION)
+    logger.warning(
+        "向量存储迁移到 sqlite-vec：版本 %s -> %s，清理 %s 个素材的向量标记",
+        old or "none",
+        VECTOR_STORE_VERSION,
+        cleared,
+    )
 
 
 def _serialize(vector: Sequence[float]) -> bytes:

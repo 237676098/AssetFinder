@@ -291,6 +291,15 @@ def mark_embedded(db: Database, asset_id: str, version: str) -> None:
         )
 
 
+def clear_embedding_versions(db: Database) -> int:
+    """清除全部向量标记，供向量表重建后重新补算。返回受影响的素材数。"""
+    with db.connect() as conn:
+        cursor = conn.execute(
+            "update assets set embedding_version = null where embedding_version is not null"
+        )
+        return cursor.rowcount
+
+
 def set_asset_vlm(
     db: Database,
     asset_id: str,
