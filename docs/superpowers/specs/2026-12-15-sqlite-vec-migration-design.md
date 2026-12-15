@@ -106,7 +106,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS caption_vectors USING vec0(
 );
 ```
 
-- 维度固定 512（Chinese-CLIP ViT-B/16）。常量放在向量存储模块，schema 用字面量。
+- 维度固定 512（Chinese-CLIP ViT-B/16）。schema 直接使用字面量 512，不需要单独的维度常量。
 - 不建外键（vec0 不支持常规外键级联）。删除素材库、删除素材、caption 迁移时显式删除对应向量；现有调用点都已经在删向量。
 - vec0 的 metadata 是严格类型；`workspace_id`/`kind`/`status` 必须写入字符串，不能为 `NULL`。
 - `caption_vectors` 与 `asset_vectors` 结构相同，便于复用同一 `VectorStore` 与检索过滤逻辑。
@@ -124,7 +124,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS caption_vectors USING vec0(
 - 向量事务未提交 → `embedding_version` 已由 `save_asset` 置空 → 补算重跑；旧向量可能暂时保留，但会在补算时被删除+插入替换；
 - 向量事务已提交、标记未提交 → `embedding_version` 为空 → 补算重跑，删除+插入幂等覆盖。
 
-核心不变量是“不会出现标记已嵌入、向量不存在”。旧向量在补算前可能短暂存在，检索侧用 SQLite 当前字段做最终过滤，不会把它当成新类型/状态返回。本设计不使用 LanceDB，也不再需要 `ensure_healthy()`。
+核心不变量是“不会出现标记已嵌入、向量不存在”。旧向量在补算前可能短暂存在，检索侧用 SQLite 当前字段做最终过滤，不会把它当成新类型/状态返回。本设计不使用 LanceDB，也不需要启动时自愈向量表。
 
 ### 4.2.1 重建素材的向量失效
 
@@ -238,7 +238,7 @@ ORDER BY distance
 | `core/vector_store.py` | 新增，替代 `core/lancedb_store.py` |
 | `core/lancedb_store.py` | 删除 |
 | `core/assets_store.py` | 新增 `mark_embedded_many`；保留 `clear_embedding_versions` 供迁移使用 |
-| `app.py` | 用 `VectorStore(database, ...)` 构造；lifespan 中先执行向量存储迁移（含删除旧 `lance/`），再 `model_manager.start_if_installed()`；移除 `ensure_healthy` 调用 |
+| `app.py` | 构造新 store；lifespan 顺序调整：先执行向量存储迁移（含删除旧 `lance/`），再 `model_manager.start_if_installed()` |
 | `config.py` | 移除 `lance_dir` 字段与目录创建 |
 | `indexing/pipeline.py` | `embed_asset` → `embed_assets` 批量；重建素材的旧向量/旧 caption 向量批量失效；删除不可达的“复用旧 embedding”分支；移除 `optimize_vectors` 与 finalize 的 optimize 步骤 |
 | `indexing/backfill.py` | 按批调用 `embed_assets` |
@@ -255,8 +255,9 @@ ORDER BY distance
 | --- | --- |
 | `tests/conftest.py` | `vector_store` fixture 改为 `VectorStore(db)` |
 | `tests/test_vector_store.py` | 重写：写入/替换（同 id 二次写入）/删除/过滤/多 kind/多 workspace/排序/读取；`k > 200`；移除 manifest 损坏用例 |
-| `tests/test_search.py`、`test_image_query.py`、`test_cleanup.py`、`test_backfill.py`、`test_model_manager.py` | 构造方式更新；断言保持 |
-| 新增 `tests/test_vector_migration.py` | 首次迁移清空标记、删除旧 `lance/` 并写入版本；第二次启动不重复执行；扩展 `vec_version()` 可用 |
+| `tests/test_search.py`、`test_image_query.py`、`test_cleanup.py`、`test_backfill.py` | 构造方式更新；断言保持 |
+| `tests/test_db.py` | `vec_version()` 可用；两张 vec0 表随 `Database.initialize()` 创建；扩展加载失败抛出异常 |
+| 新增 `tests/test_vector_migration.py` | 首次迁移清空标记、删除旧 `lance/` 并写入版本；第二次启动不重复执行 |
 | `tests/test_pipeline.py` | 增加批量写入用例：一批 3 个素材只产生一次向量事务、全部标记成功；编码失败者不标记且旧向量被删除；重建素材的旧 `kind/status` 不会残留在向量表 |
 
 ### 文档
@@ -264,13 +265,14 @@ ORDER BY distance
 - `docs/architecture.md`：数据目录移除 `lance/`；存储职责、检索数据流、一致性与恢复改为 SQLite 向量表；删除全部 LanceDB/optimize 描述。
 - `docs/development.md`：依赖安装、已知限制（暴力检索规模、caption 向量不迁移）；删除 LanceDB 相关内容。
 - `docs/需求文档和技术方案.md`：技术选型改为 SQLite + sqlite-vec，删除 LanceDB 描述。
-- 全仓库 `grep -ri lance` 复核：除本设计文档的“迁移背景”外，不允许残留运行时/文档/脚本引用；`uv.lock` 中不再有 `lancedb`/`lance`/`pyarrow`（pyarrow 如无其他用途一并移除）。
+- `docs/conventions.md`：技术栈示例中的 LanceDB 改为 sqlite-vec。
+- 全仓库 `grep -rn -i -E "lancedb|lance_dir|lance/"` 复核：排除历史 `docs/superpowers/{plans,specs}` 与本设计文档的“迁移背景”段落，不允许残留运行时/文档/脚本引用；`uv.lock` 中不再有 `lancedb`/`lance`/`pyarrow`（pyarrow 如无其他用途一并移除）。
 - 本设计文档。
 
 ## 7. 性能与容量
 
 - 原始向量：100k × 512 × 4B ≈ 205 MB；300k ≈ 614 MB。加上业务元数据，单库预计 100k 约 300～400 MB，300k 约 0.9～1.2 GB。
-- 检索：`sqlite-vec` 暴力扫描；本机 numpy 基准 100k 约 40 ms/次、300k 约 25～40 ms/次（512 维，Top 200）。实际检索还要叠加 CLIP 文本编码。
+- 检索：`sqlite-vec` 暴力扫描；本机 numpy 基准 100k 实测约 40ms；300k 按线性估算约 100ms 量级，仅作数量级参考（512 维，Top 200）。实际检索还要叠加 CLIP 文本编码。
 - 写入：100k 素材按 256 条一批，约 390 次事务；`synchronous=FULL` 下每次事务一次 WAL fsync，耗时可接受。相比当前 47,000 次 manifest 提交是数量级改善。
 - 不使用 ANN。若未来单库达到百万级且检索延迟不可接受，再评估 `sqlite-vec` 的 ANN 能力或独立向量库；这不在本期范围。
 
@@ -301,7 +303,7 @@ ORDER BY distance
 | `build/engine/assetfinder-engine/_internal/lance` | 由 `--clean` 重新打包清除 |
 | `engine/.venv/Lib/site-packages/{lance,lancedb,pyarrow}` | 由 `uv sync` 清除 |
 | `data_dir/lance` | 首次启动迁移时删除 |
-| `docs/architecture.md`、`development.md`、`需求文档和技术方案.md` | 改写为 SQLite + sqlite-vec；不再把 LanceDB 作为当前方案 |
+| `docs/architecture.md`、`development.md`、`需求文档和技术方案.md`、`conventions.md` | 改写为 SQLite + sqlite-vec；不再把 LanceDB 作为当前方案 |
 | 历史 `docs/superpowers/{plans,specs}` | 作为历史记录保留，不改写；本设计文档记录迁移背景 |
 
 ## 9. 测试与验收

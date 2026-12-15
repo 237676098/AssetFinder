@@ -106,8 +106,6 @@ Expected: 安装 `sqlite-vec`，`engine/uv.lock` 更新。
 ```python
 import pytest
 
-from assetfinder.core.db import Database
-
 
 def test_initialize_creates_vector_tables(tmp_path):
     db = Database(tmp_path / "a.db")
@@ -252,8 +250,11 @@ def test_upsert_search_replace_delete_and_get(db):
     store.upsert([VectorRow("a", "w1", "image", "ready", _vector(2))])
     assert store.get_vector("a") == _vector(2)
     assert store.search(
-        _vector(0), workspace_ids={"w1"}, kinds=None, only_ready=False, limit=10
+        _vector(1), workspace_ids={"w1"}, kinds=None, only_ready=False, limit=10
     )[0].asset_id == "b"
+    assert store.search(
+        _vector(2), workspace_ids={"w1"}, kinds=None, only_ready=False, limit=10
+    )[0].asset_id == "a"
 
     store.delete(["a"])
     assert store.get_vector("a") is None
@@ -315,6 +316,16 @@ def test_empty_workspace_set_and_remove_ids(db):
 def test_invalid_table_name_is_rejected(db):
     with pytest.raises(ValueError):
         VectorStore(db, "assets")
+
+
+def test_search_returns_empty_when_table_is_missing(db):
+    store = VectorStore(db)
+    store.upsert([VectorRow("a", "w1", "image", "ready", _vector(0))])
+    with db.connect() as conn:
+        conn.execute("drop table asset_vectors")
+    assert store.search(
+        _vector(0), workspace_ids=None, kinds=None, only_ready=False, limit=10
+    ) == []
 ```
 
 - [ ] **Step 2: 运行测试确认失败**
@@ -350,6 +361,7 @@ Expected: 失败（`assetfinder.core.vector_store` 不存在）。
     ```
   - 结果按 `asset_id` 取最高分：`score = max(score, 1.0 - distance)`，clamp 到 `[0, 1]`。
   - 排序 `(-score, asset_id)`，截断到 `limit`。
+  - KNN 执行包在 `try/except Exception` 中：首次失败时记录一次日志（`self._search_error_logged` 置位，后续不再刷屏）并返回 `[]`，让关键词检索继续可用（设计 §5.2）。构造函数中初始化 `self._search_error_logged = False`。
 - `all_vectors()`：`select asset_id, embedding from {table}`。
 - 不实现 `optimize()`。
 
@@ -426,7 +438,8 @@ VECTOR_STORE_VERSION = "sqlite-vec-v1"
 
 def migrate_vector_store(database: Database, data_dir: Path) -> None:
     """升级到 sqlite-vec 时删除旧 LanceDB 目录并触发一次全量补算。"""
-    if get_str(database, "vector_store_version") == VECTOR_STORE_VERSION:
+    old = get_str(database, "vector_store_version")
+    if old == VECTOR_STORE_VERSION:
         return
     legacy = data_dir / "lance"
     if legacy.exists():
@@ -437,7 +450,12 @@ def migrate_vector_store(database: Database, data_dir: Path) -> None:
             logger.exception("删除旧 LanceDB 目录失败：%s", legacy)
     cleared = clear_embedding_versions(database)
     set_str(database, "vector_store_version", VECTOR_STORE_VERSION)
-    logger.warning("向量存储迁移到 sqlite-vec：清理 %s 个素材的向量标记", cleared)
+    logger.warning(
+        "向量存储迁移到 sqlite-vec：版本 %s -> %s，清理 %s 个素材的向量标记",
+        old or "none",
+        VECTOR_STORE_VERSION,
+        cleared,
+    )
 ```
 
 - [ ] **Step 4: 运行测试**
@@ -492,7 +510,7 @@ git push origin master
   ...
   migrate_no_name_caption(database, app.state.caption_vectors)
   ```
-- 删除诊断阶段的 `ensure_healthy`/`clear_embedding_versions` 调用、`logging`/`logger` 若不再使用。
+- `app.py` 基线已由 Task 0 恢复；只改 store 构造与 lifespan 顺序。
 
 - [ ] **Step 2: 移除 `lance_dir`**
 
@@ -836,7 +854,40 @@ def test_backfill_embeds_each_batch_once(
     assert ctx is not None
     assert task_center.wait_until_terminal(ctx.id, 10)
     assert calls == [4]
+
+
+def test_backfill_rewrites_vector_when_mark_is_null(
+    settings, db, sample_tree, task_center, fake_embedder, vector_store
+):
+    from assetfinder.core.assets_store import list_assets_of_workspace
+    from assetfinder.core.vector_store import VectorRow
+
+    pipeline, ws = _seed(settings, db, sample_tree, vector_store)
+    pipeline.set_embedder(fake_embedder)
+    with db.connect() as conn:
+        conn.execute("update assets set embedding_version = 'x'")
+    asset = next(a for a in list_assets_of_workspace(db, ws.id) if a.kind == "image")
+    stale = [0.0] * 512
+    stale[7] = 1.0
+    vector_store.upsert([VectorRow(asset.id, ws.id, asset.kind, asset.status, stale)])
+    with db.connect() as conn:
+        conn.execute(
+            "update assets set embedding_version = null where id = ?", (asset.id,)
+        )
+
+    ctx = EmbeddingBackfill(db, pipeline, task_center).request()
+    assert ctx is not None
+    assert task_center.wait_until_terminal(ctx.id, 10)
+
+    assert vector_store.get_vector(asset.id) == fake_embedder.default
+    with db.connect() as conn:
+        mark = conn.execute(
+            "select embedding_version from assets where id = ?", (asset.id,)
+        ).fetchone()[0]
+    assert mark is not None
 ```
+
+说明：顶部的 `from assetfinder.core.assets_store import ...` 需要补上 `list_assets_of_workspace`，并新增 `from assetfinder.core.vector_store import VectorRow`；上面用例里的局部导入可改为模块级导入。
 
 - [ ] **Step 2: 运行测试确认失败**
 
@@ -1050,7 +1101,8 @@ git push origin master
 - Modify: `docs/architecture.md`
 - Modify: `docs/development.md`
 - Modify: `docs/需求文档和技术方案.md`
-- 检查: `docs/conventions.md`、其他当前文档
+- Modify: `docs/conventions.md`（第 6 行技术栈示例中的 LanceDB 改为 sqlite-vec）
+- 检查: 其他当前文档
 
 **Interfaces:**
 - Consumes: 已实现的 SQLite + sqlite-vec 行为。
@@ -1058,7 +1110,7 @@ git push origin master
 
 - [ ] **Step 1: 列出当前文档中的 LanceDB 引用**
 
-Run: `grep -rn -i -E "lance|lancedb" docs/architecture.md docs/development.md docs/需求文档和技术方案.md docs/conventions.md`
+Run: `grep -rn -i -E "lancedb|lance_dir|lance/" docs/architecture.md docs/development.md docs/需求文档和技术方案.md docs/conventions.md`
 Expected: 列出数据目录、存储职责、索引 finalize、检索、VLM、错误处理、依赖、已知限制等位置。
 
 - [ ] **Step 2: 改写 `docs/architecture.md`**
@@ -1072,11 +1124,12 @@ Expected: 列出数据目录、存储职责、索引 finalize、检索、VLM、�
 - VLM：caption 向量写入 `caption_vectors`；`caption_mode=off` 不变。
 - 一致性与恢复：先写向量再写 `embedding_version`；删旧 `lance/`；不再有 LanceDB 自愈。
 
-- [ ] **Step 3: 改写 `docs/development.md`**
+- [ ] **Step 3: 改写 `docs/development.md` 并修正 `docs/conventions.md`**
 
 - 依赖：`sqlite-vec`；删除 LanceDB/pyarrow。
 - 打包：说明 `--collect-binaries sqlite_vec` 与 `vec0.dll`。
 - 已知限制：暴力检索适合 10 万～30 万；百万级再评估 ANN；旧 `lance/` 首次迁移自动删除；历史 caption 向量不迁移。
+- `docs/conventions.md` 第 6 行技术栈示例中的 `LanceDB` 改为 `sqlite-vec`。
 
 - [ ] **Step 4: 改写 `docs/需求文档和技术方案.md`**
 
@@ -1084,8 +1137,8 @@ Expected: 列出数据目录、存储职责、索引 finalize、检索、VLM、�
 
 - [ ] **Step 5: 复核**
 
-Run: `grep -rn -i -E "lance|lancedb" docs --include=*.md | grep -v "docs/superpowers/"`
-Expected: 无输出（`docs/superpowers` 历史与迁移设计除外）。
+Run: `grep -rn -i -E "lancedb|lance_dir|lance/" docs --include=*.md | grep -v "docs/superpowers/"`
+Expected: 无输出（`docs/superpowers` 历史与迁移设计除外；该模式避开 `pylance`、`balanced` 等误报）。
 
 - [ ] **Step 6: 提交**
 
