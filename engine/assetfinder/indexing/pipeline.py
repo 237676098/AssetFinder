@@ -157,13 +157,6 @@ class IndexPipeline:
             logger.exception("向量标记写入失败：%s 条", len(rows))
         return len(rows)
 
-    def embed_asset(self, record: AssetRecord) -> bool:
-        """临时兼容补算的逐条调用；Task 6 改为批量后删除。"""
-        return self.embed_assets([record]) == 1
-
-    def optimize_vectors(self) -> None:
-        """SQLite 不需要 compact；Task 6 删除。"""
-
     def run(self, task: TaskContext, workspace: Workspace) -> None:
         state = IndexRun(workspace=workspace)
         Pipeline(

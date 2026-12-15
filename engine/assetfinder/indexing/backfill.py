@@ -46,11 +46,12 @@ class EmbeddingBackfill:
             for record in batch:
                 task.checkpoint()
                 task.set_item(record.display_name)
-                task.set_step("embed")
-                if not self._pipeline.embed_asset(record):
-                    task.add_failed()
+            task.set_step("embed")
+            embedded = self._pipeline.embed_assets(batch)
+            for _ in batch:
                 task.advance()
-                after_id = record.id
-                done += 1
+            for _ in range(len(batch) - embedded):
+                task.add_failed()
+            done += len(batch)
+            after_id = batch[-1].id
         task.set_progress(done, done)
-        self._pipeline.optimize_vectors()
