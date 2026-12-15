@@ -92,6 +92,47 @@ def test_two_char_chinese_keyword_hits(settings, db, tmp_path, fake_embedder, ve
     assert hit.score is not None and hit.score >= 0.3
 
 
+def test_stale_vector_status_is_filtered_by_assets(
+    settings, db, sample_tree, fake_embedder, vector_store
+):
+    _, ids = _seed_vectors(settings, db, vector_store, sample_tree)
+    with db.connect() as conn:
+        conn.execute("update assets set status = 'error' where id = ?", (ids["a"],))
+    fake_embedder.text_vectors["蓝色"] = _basis(0)
+
+    page = search_assets(
+        db,
+        vector_store,
+        fake_embedder,
+        SearchRequest("蓝色", None, 0.0, SearchFilters(only_ready=True), limit=10, offset=0),
+    )
+    assert all(item.id != ids["a"] for item in page.items)
+
+
+def test_stale_vector_kind_is_filtered_by_assets(
+    settings, db, sample_tree, fake_embedder, vector_store
+):
+    _, ids = _seed_vectors(settings, db, vector_store, sample_tree)
+    with db.connect() as conn:
+        conn.execute("update assets set kind = 'spine' where id = ?", (ids["b"],))
+    fake_embedder.text_vectors["蓝色"] = _basis(1)
+
+    page = search_assets(
+        db,
+        vector_store,
+        fake_embedder,
+        SearchRequest(
+            "蓝色",
+            None,
+            0.0,
+            SearchFilters(kinds=frozenset({"image"})),
+            limit=10,
+            offset=0,
+        ),
+    )
+    assert all(item.id != ids["b"] for item in page.items)
+
+
 def test_browse_without_query_uses_sqlite_pagination(settings, db, sample_tree):
     pipeline = IndexPipeline(db, settings, lambda event_type, payload: None)
     ws = add_workspace(db, str(sample_tree))

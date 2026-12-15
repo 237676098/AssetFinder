@@ -66,6 +66,16 @@ def _matches_size(filters: SearchFilters, card: AssetCard) -> bool:
     return True
 
 
+def _matches_filters(filters: SearchFilters, card: AssetCard) -> bool:
+    if filters.kinds and card.kind not in filters.kinds:
+        return False
+    if filters.workspace_id is not None and card.workspace_id != filters.workspace_id:
+        return False
+    if filters.only_ready and card.status != "ready":
+        return False
+    return _matches_size(filters, card)
+
+
 def _enabled_workspace_ids(db: Database) -> set[str]:
     with db.connect() as conn:
         rows = conn.execute("select id from workspaces where enabled = 1").fetchall()
@@ -294,13 +304,11 @@ def search_assets(
         )
     else:
         candidates = [hit.asset_id for hit in hits]
-    cards = get_asset_cards(db, candidates)
-    if request.filters.min_size is not None or request.filters.max_size is not None:
-        cards = {
-            asset_id: card
-            for asset_id, card in cards.items()
-            if _matches_size(request.filters, card)
-        }
+    cards = {
+        asset_id: card
+        for asset_id, card in get_asset_cards(db, candidates).items()
+        if _matches_filters(request.filters, card)
+    }
     scores: dict[str, float] = {
         hit.asset_id: min(1.0, max(0.0, hit.score))
         for hit in hits
