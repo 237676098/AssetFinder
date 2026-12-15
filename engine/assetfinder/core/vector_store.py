@@ -1,0 +1,148 @@
+import logging
+import struct
+from dataclasses import dataclass
+from typing import Collection, Sequence
+
+import sqlite_vec
+
+from assetfinder.core.db import Database
+
+logger = logging.getLogger(__name__)
+
+TABLES = {"asset_vectors", "caption_vectors"}
+
+
+@dataclass(frozen=True)
+class VectorRow:
+    asset_id: str
+    workspace_id: str
+    kind: str
+    status: str
+    vector: list[float]
+
+
+@dataclass(frozen=True)
+class VectorHit:
+    asset_id: str
+    score: float
+
+
+def _serialize(vector: Sequence[float]) -> bytes:
+    return sqlite_vec.serialize_float32([float(value) for value in vector])
+
+
+def _deserialize(blob: bytes) -> list[float]:
+    return list(struct.unpack(f"{len(blob) // 4}f", blob))
+
+
+class VectorStore:
+    def __init__(self, database: Database, table_name: str = "asset_vectors") -> None:
+        if table_name not in TABLES:
+            raise ValueError(f"unsupported vector table: {table_name}")
+        self._database = database
+        self._table = table_name
+        self._search_error_logged = False
+
+    def upsert(
+        self,
+        rows: Sequence[VectorRow],
+        remove_ids: Collection[str] = (),
+    ) -> None:
+        ids = set(remove_ids) | {row.asset_id for row in rows}
+        with self._database.connect() as conn:
+            if ids:
+                conn.executemany(
+                    f"delete from {self._table} where asset_id = ?",
+                    [(asset_id,) for asset_id in ids],
+                )
+            if rows:
+                conn.executemany(
+                    f"insert into {self._table} "
+                    "(asset_id, workspace_id, kind, status, embedding) "
+                    "values (?, ?, ?, ?, ?)",
+                    [
+                        (
+                            row.asset_id,
+                            row.workspace_id,
+                            row.kind,
+                            row.status,
+                            _serialize(row.vector),
+                        )
+                        for row in rows
+                    ],
+                )
+
+    def delete(self, asset_ids: Sequence[str]) -> None:
+        self.upsert([], remove_ids=asset_ids)
+
+    def search(
+        self,
+        vector: Sequence[float],
+        *,
+        workspace_ids: Collection[str] | None,
+        kinds: Collection[str] | None,
+        only_ready: bool,
+        limit: int,
+    ) -> list[VectorHit]:
+        if workspace_ids is not None and len(workspace_ids) == 0:
+            return []
+        if kinds is not None and len(kinds) == 0:
+            return []
+        limit = max(1, int(limit))
+        workspace_values = [None] if workspace_ids is None else list(workspace_ids)
+        kind_values = [None] if kinds is None else list(kinds)
+        query_blob = _serialize(vector)
+        scores: dict[str, float] = {}
+        try:
+            with self._database.connect() as conn:
+                for workspace_id in workspace_values:
+                    for kind in kind_values:
+                        clauses = ["embedding match ?", f"k = {limit}"]
+                        params: list[object] = [query_blob]
+                        if workspace_id is not None:
+                            clauses.append("workspace_id = ?")
+                            params.append(workspace_id)
+                        if kind is not None:
+                            clauses.append("kind = ?")
+                            params.append(kind)
+                        if only_ready:
+                            clauses.append("status = 'ready'")
+                        sql = (
+                            f"select asset_id, distance from {self._table} "
+                            f"where {' and '.join(clauses)} order by distance"
+                        )
+                        for row in conn.execute(sql, params):
+                            asset_id = str(row["asset_id"])
+                            score = max(0.0, min(1.0, 1.0 - float(row["distance"])))
+                            scores[asset_id] = max(scores.get(asset_id, 0.0), score)
+        except Exception:
+            if not self._search_error_logged:
+                self._search_error_logged = True
+                logger.exception(
+                    "vector search failed; falling back to keyword search"
+                )
+            return []
+        ordered = sorted(scores.items(), key=lambda item: (-item[1], item[0]))
+        return [
+            VectorHit(asset_id=asset_id, score=score)
+            for asset_id, score in ordered[:limit]
+        ]
+
+    def get_vector(self, asset_id: str) -> list[float] | None:
+        with self._database.connect() as conn:
+            row = conn.execute(
+                f"select embedding from {self._table} where asset_id = ?",
+                (asset_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        return _deserialize(row["embedding"])
+
+    def all_vectors(self) -> dict[str, list[float]]:
+        with self._database.connect() as conn:
+            rows = conn.execute(
+                f"select asset_id, embedding from {self._table}"
+            ).fetchall()
+        return {
+            str(row["asset_id"]): _deserialize(row["embedding"]) for row in rows
+        }
