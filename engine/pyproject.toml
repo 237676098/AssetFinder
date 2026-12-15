@@ -19,6 +19,7 @@ dependencies = [
     "python-multipart>=0.0.20",
     "pylance>=15.0.0",
     "pypinyin>=0.55",
+    "sqlite-vec>=0.1.9,<0.2",
 ]
 
 [dependency-groups]

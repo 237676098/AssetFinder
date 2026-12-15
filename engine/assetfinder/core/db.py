@@ -3,6 +3,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
 
+import sqlite_vec
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS workspaces (
     id TEXT PRIMARY KEY,
@@ -57,7 +59,33 @@ CREATE TABLE IF NOT EXISTS settings (
 CREATE INDEX IF NOT EXISTS idx_assets_workspace ON assets(workspace_id);
 CREATE INDEX IF NOT EXISTS idx_assets_kind ON assets(kind);
 CREATE INDEX IF NOT EXISTS idx_assets_status ON assets(status);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS asset_vectors USING vec0(
+    asset_id TEXT PRIMARY KEY,
+    workspace_id TEXT PARTITION KEY,
+    kind TEXT,
+    status TEXT,
+    embedding FLOAT[512] DISTANCE_METRIC=cosine
+);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS caption_vectors USING vec0(
+    asset_id TEXT PRIMARY KEY,
+    workspace_id TEXT PARTITION KEY,
+    kind TEXT,
+    status TEXT,
+    embedding FLOAT[512] DISTANCE_METRIC=cosine
+);
 """
+
+
+def _load_vector_extension(conn: sqlite3.Connection) -> None:
+    if not hasattr(conn, "enable_load_extension"):
+        raise RuntimeError("当前 Python 不支持 SQLite 扩展加载，无法使用 sqlite-vec")
+    conn.enable_load_extension(True)
+    try:
+        sqlite_vec.load(conn)
+    finally:
+        conn.enable_load_extension(False)
 
 
 class Database:
@@ -81,6 +109,7 @@ class Database:
         conn.execute("PRAGMA foreign_keys = ON")
         conn.execute("PRAGMA journal_mode = WAL")
         try:
+            _load_vector_extension(conn)
             yield conn
             conn.commit()
         except Exception:
