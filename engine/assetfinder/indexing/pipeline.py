@@ -18,10 +18,10 @@ from ..core.assets_store import (
 )
 from ..core.db import Database
 from ..core.labels import auto_caption
-from ..core.lancedb_store import VectorRow
 from ..core.models import FileStat
 from ..core.settings_store import get_str, set_str
 from ..core.tasks import Pipeline, Stage, TaskCanceled, TaskContext
+from ..core.vector_store import VectorRow
 from ..core.workspaces import (
     Workspace,
     WorkspaceNotFound,
@@ -138,8 +138,7 @@ class IndexPipeline:
             return False
 
     def optimize_vectors(self) -> None:
-        if self._vectors is not None:
-            self._vectors.optimize()
+        """SQLite 不需要 compact；保留空实现兼容尚未改批量的补算。"""
 
     def run(self, task: TaskContext, workspace: Workspace) -> None:
         state = IndexRun(workspace=workspace)

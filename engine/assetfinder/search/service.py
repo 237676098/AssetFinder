@@ -4,7 +4,7 @@ from typing import Sequence
 
 from ..core.assets_store import AssetCard, get_asset_cards, list_asset_cards
 from ..core.db import Database
-from ..core.lancedb_store import VectorStore
+from ..core.vector_store import VectorStore
 from .embedder import Embedder
 from .facets import facet_boost
 from .query_planner import QueryPlan, plan_query

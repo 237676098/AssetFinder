@@ -7,8 +7,8 @@ from ..core.assets_store import (
     set_asset_vlm,
 )
 from ..core.db import Database
-from ..core.lancedb_store import VectorRow
 from ..core.tasks import Pipeline, Stage, TaskCenter, TaskContext, TaskSpec
+from ..core.vector_store import VectorRow
 from ..search.embedder import Embedder
 from .annotator import VLM_VERSION, annotate, merge_annotation
 from .manager import VlmManager

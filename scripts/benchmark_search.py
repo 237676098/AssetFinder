@@ -7,7 +7,7 @@ from pathlib import Path
 
 from assetfinder.config import load_settings
 from assetfinder.core.db import Database
-from assetfinder.core.lancedb_store import VectorStore
+from assetfinder.core.vector_store import VectorStore
 from assetfinder.search.embedder import ClipEmbedder
 from assetfinder.search.service import SearchFilters, SearchRequest, search_assets
 
@@ -105,8 +105,8 @@ def main() -> None:
     embedder = ClipEmbedder(model, device=args.device)
     embedder.load()
     db = Database(settings.db_path)
-    vectors = VectorStore(settings.lance_dir)
-    captions = VectorStore(settings.lance_dir, table_name="captions")
+    vectors = VectorStore(db)
+    captions = VectorStore(db, "caption_vectors")
     standard = json.loads(Path(args.queries).read_text(encoding="utf-8"))
     regression = json.loads(Path(args.regression).read_text(encoding="utf-8"))
 

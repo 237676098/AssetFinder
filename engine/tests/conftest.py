@@ -3,8 +3,8 @@ import json
 import pytest
 from assetfinder.config import load_settings
 from assetfinder.core.db import Database
-from assetfinder.core.lancedb_store import VectorStore
 from assetfinder.core.tasks import TaskCenter
+from assetfinder.core.vector_store import VectorStore
 from PIL import Image
 
 
@@ -60,8 +60,8 @@ def fake_embedder():
 
 
 @pytest.fixture
-def vector_store(settings):
-    return VectorStore(settings.lance_dir)
+def vector_store(db):
+    return VectorStore(db)
 
 
 @pytest.fixture

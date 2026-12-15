@@ -4,7 +4,7 @@ from PIL import Image
 
 from assetfinder.app import create_app
 from assetfinder.core.assets_store import list_asset_cards, set_asset_vlm
-from assetfinder.core.lancedb_store import VectorRow, VectorStore
+from assetfinder.core.vector_store import VectorRow, VectorStore
 from assetfinder.core.workspaces import add_workspace, update_workspace
 from assetfinder.indexing.pipeline import IndexPipeline
 from assetfinder.search.service import (
@@ -56,7 +56,7 @@ def test_text_search_returns_semantic_order(settings, db, sample_tree, fake_embe
 
 def test_caption_vectors_boost_candidates(settings, db, sample_tree, fake_embedder, vector_store):
     ws, ids = _seed_vectors(settings, db, vector_store, sample_tree)
-    captions = VectorStore(settings.lance_dir, table_name="captions")
+    captions = VectorStore(db, "caption_vectors")
     captions.upsert([VectorRow(ids["a"], ws.id, "image", "ready", _basis(5))])
     fake_embedder.text_vectors["墙面"] = _basis(5)
     page = search_assets(

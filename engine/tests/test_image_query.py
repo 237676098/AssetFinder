@@ -3,7 +3,7 @@ import time
 
 from assetfinder.app import create_app
 from assetfinder.core.assets_store import list_asset_cards
-from assetfinder.core.lancedb_store import VectorRow
+from assetfinder.core.vector_store import VectorRow
 from assetfinder.core.workspaces import add_workspace
 from assetfinder.indexing.pipeline import IndexPipeline
 from assetfinder.search.image_query import ImageQueryCache

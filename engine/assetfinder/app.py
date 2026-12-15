@@ -20,9 +20,9 @@ from .api.deps import get_token, is_authorized
 from .config import Settings
 from .core.db import Database
 from .core.events import EventBus
-from .core.lancedb_store import VectorStore
 from .core.settings_store import get_bool
 from .core.tasks import TaskCenter
+from .core.vector_store import VectorStore, migrate_vector_store
 from .core.workspaces import list_workspaces
 from .indexing.backfill import EmbeddingBackfill
 from .indexing.migrate import migrate_no_name_caption
@@ -40,12 +40,13 @@ from .vlm.runner import VlmAnnotateService
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     app.state.bus.bind_loop(asyncio.get_running_loop())
+    database = app.state.database
+    migrate_vector_store(database, app.state.settings.data_dir)
     app.state.model_manager.start_if_installed()
     index_service = app.state.index_service
     watcher = WorkspaceWatcher(index_service)
     app.state.watcher = watcher
-    database = app.state.database
-    migrate_no_name_caption(database, app.state.settings)
+    migrate_no_name_caption(database, app.state.caption_vectors)
     workspace_list = list_workspaces(database)
     if get_bool(database, "auto_scan_on_start", True):
         for workspace in workspace_list:
@@ -67,8 +68,8 @@ def create_app(settings: Settings) -> FastAPI:
     database.initialize()
     bus = EventBus()
     tasks = TaskCenter(bus.publish)
-    vectors = VectorStore(settings.lance_dir)
-    caption_vectors = VectorStore(settings.lance_dir, table_name="captions")
+    vectors = VectorStore(database)
+    caption_vectors = VectorStore(database, "caption_vectors")
     pipeline = IndexPipeline(
         database,
         settings,

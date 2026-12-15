@@ -5,7 +5,7 @@ from pathlib import Path
 
 from assetfinder.config import load_settings
 from assetfinder.core.db import Database
-from assetfinder.core.lancedb_store import VectorStore
+from assetfinder.core.vector_store import VectorStore
 from assetfinder.search.embedder import ClipEmbedder
 from assetfinder.vlm.annotator import VLM_VERSION
 
@@ -56,7 +56,7 @@ def main() -> None:
     embedder = ClipEmbedder(model, device=args.device)
     embedder.load()
     db = Database(settings.db_path)
-    vectors = VectorStore(settings.lance_dir)
+    vectors = VectorStore(db)
     with db.connect() as conn:
         enabled_ids = {
             row["id"]

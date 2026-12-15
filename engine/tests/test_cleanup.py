@@ -1,7 +1,7 @@
 from assetfinder.app import create_app
 from assetfinder.core.assets_store import list_assets_of_workspace
 from assetfinder.core.cleanup import delete_workspace_data
-from assetfinder.core.lancedb_store import VectorRow
+from assetfinder.core.vector_store import VectorRow
 from assetfinder.core.workspaces import add_workspace, list_workspaces
 from assetfinder.indexing.pipeline import IndexPipeline
 from fastapi.testclient import TestClient

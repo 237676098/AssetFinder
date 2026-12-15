@@ -9,7 +9,6 @@ from . import __version__
 class Settings:
     data_dir: Path
     db_path: Path
-    lance_dir: Path
     thumbnails_dir: Path
     previews_dir: Path
     renders_dir: Path
@@ -31,7 +30,6 @@ def load_settings() -> Settings:
     settings = Settings(
         data_dir=data_dir,
         db_path=data_dir / "assetfinder.db",
-        lance_dir=data_dir / "lance",
         thumbnails_dir=data_dir / "thumbnails",
         previews_dir=data_dir / "previews",
         renders_dir=data_dir / "renders",
@@ -55,7 +53,6 @@ def load_settings() -> Settings:
     )
     for directory in (
         settings.data_dir,
-        settings.lance_dir,
         settings.thumbnails_dir,
         settings.previews_dir,
         settings.renders_dir,

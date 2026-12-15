@@ -1,10 +1,8 @@
 import json
 import logging
 
-from ..config import Settings
 from ..core.db import Database
 from ..core.labels import auto_caption
-from ..core.lancedb_store import VectorStore
 from ..core.settings_store import get_str, set_str
 from ..vlm.annotator import VLM_VERSION
 
@@ -13,7 +11,7 @@ logger = logging.getLogger(__name__)
 CAPTION_VERSION = "2026-12-09-no-name-caption-v2"
 
 
-def migrate_no_name_caption(db: Database, settings: Settings) -> None:
+def migrate_no_name_caption(db: Database, caption_vectors=None) -> None:
     """清理依赖文件名/目录名/自定义命名的一代 caption 与旧 VLM 标注。
 
     - 当前版本的 VLM 标注（不含命名提示词）保留；
@@ -49,8 +47,8 @@ def migrate_no_name_caption(db: Database, settings: Settings) -> None:
             )
             changed_ids.append(row["id"])
 
-    if changed_ids:
-        VectorStore(settings.lance_dir, table_name="captions").delete(changed_ids)
+    if changed_ids and caption_vectors is not None:
+        caption_vectors.delete(changed_ids)
     set_str(db, "caption_version", CAPTION_VERSION)
     logger.info(
         "caption 迁移完成：清理 %s 个资产的命名依赖（含旧 VLM 标注）", len(changed_ids)
