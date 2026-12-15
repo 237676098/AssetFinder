@@ -149,7 +149,12 @@ class IndexPipeline:
                 self._caption_vectors.delete(remove_ids)
             except Exception:
                 logger.exception("caption 向量清理失败：%s 条", len(remove_ids))
-        mark_embedded_many(self._db, [row.asset_id for row in rows], EMBEDDING_VERSION)
+        try:
+            mark_embedded_many(
+                self._db, [row.asset_id for row in rows], EMBEDDING_VERSION
+            )
+        except Exception:
+            logger.exception("向量标记写入失败：%s 条", len(rows))
         return len(rows)
 
     def embed_asset(self, record: AssetRecord) -> bool:

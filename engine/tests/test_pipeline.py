@@ -336,14 +336,79 @@ def test_vector_write_failure_keeps_mark_null(
 
     Image.new("RGB", (64, 64), "green").save(sample_tree / "b.jpg")
 
-    def fail(*args, **kwargs):
+    attempts = []
+
+    def fail(rows, remove_ids=()):
+        attempts.append((len(rows), list(remove_ids)))
         raise RuntimeError("boom")
 
     monkeypatch.setattr(vector_store, "upsert", fail)
     scan_workspace_sync(pipeline, db, ws.id)
 
+    assert attempts == [(1, [target_id])]
     with db.connect() as conn:
         row = conn.execute(
             "select embedding_version from assets where id = ?", (target_id,)
         ).fetchone()
     assert row["embedding_version"] is None
+
+
+def test_encoding_failure_removes_stale_vector(
+    settings, db, sample_tree, fake_embedder, vector_store, monkeypatch
+):
+    pipeline = IndexPipeline(
+        db,
+        settings,
+        lambda *_: None,
+        vectors=vector_store,
+        embedder=fake_embedder,
+    )
+    ws = add_workspace(db, str(sample_tree))
+    scan_workspace_sync(pipeline, db, ws.id)
+    target_id = asset_id(ws.id, sample_tree / "a.png")
+    assert vector_store.get_vector(target_id) is not None
+
+    Image.new("RGB", (32, 32), "yellow").save(sample_tree / "a.png")
+    later = (sample_tree / "a.png").stat().st_mtime + 5
+    os.utime(sample_tree / "a.png", (later, later))
+
+    def fail(image):
+        raise RuntimeError("encode boom")
+
+    monkeypatch.setattr(fake_embedder, "encode_image", fail)
+    scan_workspace_sync(pipeline, db, ws.id)
+
+    assert vector_store.get_vector(target_id) is None
+    with db.connect() as conn:
+        row = conn.execute(
+            "select embedding_version from assets where id = ?", (target_id,)
+        ).fetchone()
+    assert row["embedding_version"] is None
+    assert len(vector_store.all_vectors()) == 3
+
+
+def test_mark_write_failure_keeps_scan_succeeding(
+    settings, db, sample_tree, fake_embedder, vector_store, task_center, monkeypatch
+):
+    pipeline = IndexPipeline(
+        db,
+        settings,
+        lambda *_: None,
+        vectors=vector_store,
+        embedder=fake_embedder,
+    )
+    ws = add_workspace(db, str(sample_tree))
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("mark boom")
+
+    monkeypatch.setattr("assetfinder.indexing.pipeline.mark_embedded_many", fail)
+    ctx = run_index(task_center, pipeline, db, ws.id)
+
+    assert _task(task_center, ctx.id)["state"] == "succeeded"
+    with db.connect() as conn:
+        versions = [
+            row[0] for row in conn.execute("select embedding_version from assets")
+        ]
+    assert versions == [None] * 4
+    assert len(vector_store.all_vectors()) == 4
