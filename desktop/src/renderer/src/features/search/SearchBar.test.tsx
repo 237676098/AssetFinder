@@ -1,4 +1,4 @@
-import { fireEvent, render } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 
 import { SearchBar } from "./SearchBar";
@@ -43,4 +43,19 @@ it("ignores pasted text", () => {
   });
 
   expect(onPasteImage).not.toHaveBeenCalled();
+});
+
+it("shows search progress while fetching", () => {
+  render(
+    <SearchBar
+      value=""
+      onChange={() => undefined}
+      onSubmit={() => undefined}
+      onPasteImage={() => undefined}
+      semantic={false}
+      total={0}
+      searching
+    />,
+  );
+  expect(screen.getByText("搜索中…")).toBeTruthy();
 });

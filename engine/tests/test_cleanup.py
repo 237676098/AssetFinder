@@ -1,23 +1,11 @@
-from fastapi.testclient import TestClient
-
 from assetfinder.app import create_app
 from assetfinder.core.assets_store import list_assets_of_workspace
 from assetfinder.core.cleanup import delete_workspace_data
 from assetfinder.core.lancedb_store import VectorRow
 from assetfinder.core.workspaces import add_workspace, list_workspaces
 from assetfinder.indexing.pipeline import IndexPipeline
-
-
-class FakeRunner:
-    def __init__(self):
-        self.calls = []
-
-    def request_scan(self, workspace_id):
-        self.calls.append(workspace_id)
-        return True
-
-    def shutdown(self):
-        pass
+from fastapi.testclient import TestClient
+from support import scan_workspace_sync
 
 
 def test_delete_workspace_data_removes_cache_not_source(
@@ -25,7 +13,7 @@ def test_delete_workspace_data_removes_cache_not_source(
 ):
     pipeline = IndexPipeline(db, settings, lambda event_type, payload: None)
     ws = add_workspace(db, str(sample_tree))
-    pipeline.scan_workspace(ws.id)
+    scan_workspace_sync(pipeline, db, ws.id)
 
     records = list_assets_of_workspace(db, ws.id)
     assert records
@@ -51,11 +39,15 @@ def test_delete_workspace_data_removes_cache_not_source(
     assert (sample_tree / "hero.json").exists()
 
 
-def test_startup_scans_enabled_workspaces(settings, db, sample_tree):
+def test_startup_scans_enabled_workspaces(settings, db, sample_tree, monkeypatch):
     ws = add_workspace(db, str(sample_tree))
     app = create_app(settings)
-    runner = FakeRunner()
-    app.state.runner = runner
+    calls = []
+    monkeypatch.setattr(
+        app.state.index_service,
+        "request_scan",
+        lambda workspace_id, trigger: calls.append((workspace_id, trigger)),
+    )
     with TestClient(app):
         pass
-    assert runner.calls == [ws.id]
+    assert calls == [(ws.id, "startup")]

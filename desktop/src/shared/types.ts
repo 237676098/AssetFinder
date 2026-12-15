@@ -1,20 +1,6 @@
 export type AssetKind = "image" | "apng" | "spine";
 export type AssetStatus = "ready" | "incomplete" | "error";
 
-export interface ModelStatus {
-  status: string;
-  downloaded: number;
-  total: number;
-  speed: number;
-  error: string | null;
-}
-
-export interface SessionInfo {
-  version: string;
-  model: ModelStatus;
-  semantic_ready: boolean;
-}
-
 export interface Workspace {
   id: string;
   path: string;
@@ -98,12 +84,39 @@ export interface SearchPage {
   semantic: boolean;
 }
 
-export interface IndexStatus {
-  running: boolean;
-  paused: boolean;
-  workspace_id: string | null;
+export interface ActivityTask {
+  id: string;
+  kind: string;
+  subject_id: string | null;
+  subject_name: string | null;
+  trigger: string;
+  state:
+    | "queued"
+    | "running"
+    | "paused"
+    | "canceling"
+    | "succeeded"
+    | "failed"
+    | "canceled";
+  phase: string | null;
+  item: string | null;
+  step: string | null;
   done: number;
-  total: number;
+  total: number | null;
+  failed: number;
+  error: string | null;
+  queued_at: number;
+  started_at: number | null;
+  phase_started_at: number | null;
+  finished_at: number | null;
+  can_pause: boolean;
+  can_cancel: boolean;
+  cancel_requested: boolean;
+}
+
+export interface ActivitySnapshot {
+  active: ActivityTask[];
+  recent: ActivityTask[];
 }
 
 export interface ModelInfo {
@@ -112,9 +125,6 @@ export interface ModelInfo {
   version: string;
   size: number;
   state: string;
-  downloaded: number;
-  total: number;
-  speed: number;
   error: string | null;
 }
 
@@ -124,17 +134,9 @@ export interface VlmInfo {
   version: string;
   size: number;
   state: string;
-  downloaded: number;
-  total: number;
-  speed: number;
   error: string | null;
   runtime: string;
   port: number | null;
-  annotating: boolean;
-  paused: boolean;
-  done: number;
-  annotate_total: number;
-  annotate_error: string | null;
 }
 
 export interface Settings {

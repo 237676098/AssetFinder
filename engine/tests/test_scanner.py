@@ -1,9 +1,9 @@
 import json
 
 import pytest
-from PIL import Image
-
+from assetfinder.core.tasks import TaskCanceled
 from assetfinder.indexing.scanner import discover_workspace
+from PIL import Image
 
 
 def _write_spine(directory, include_skel=False):
@@ -40,14 +40,15 @@ def _write_spine(directory, include_skel=False):
     return directory
 
 
-def test_classifies_images_and_apng(tmp_path):
+def test_classifies_images_by_extension(tmp_path):
     Image.new("RGB", (4, 4)).save(tmp_path / "a.png")
     Image.new("RGB", (4, 4)).save(tmp_path / "b.jpg")
     frames = [Image.new("RGBA", (4, 4)) for _ in range(2)]
     frames[0].save(tmp_path / "anim.png", save_all=True, append_images=frames[1:])
     got = {(asset.kind, asset.display_name) for asset in discover_workspace(tmp_path, [])}
+    # 发现阶段不打开 PNG 文件，APNG 由索引阶段识别。
     assert ("image", "a") in got and ("image", "b") in got
-    assert ("apng", "anim") in got
+    assert ("image", "anim") in got
 
 
 def test_spine_grouping_excludes_atlas_png_as_standalone(tmp_path):
@@ -140,3 +141,30 @@ def test_cocos_metadata_files_are_ignored(tmp_path):
     (tmp_path / "clip.mp4").write_bytes(b"not indexed")
     assets = discover_workspace(tmp_path, [])
     assert [asset.display_name for asset in assets] == ["keep"]
+
+
+def test_discover_reports_scanned_count_and_checkpoints(tmp_path):
+    Image.new("RGB", (4, 4)).save(tmp_path / "a.png")
+    scanned = []
+    checks = []
+
+    assets = discover_workspace(
+        tmp_path,
+        [],
+        on_scan=scanned.append,
+        checkpoint=lambda: checks.append(1),
+    )
+
+    assert assets
+    assert scanned and scanned[-1] >= 1
+    assert checks
+
+
+def test_discover_stops_when_checkpoint_raises(tmp_path):
+    Image.new("RGB", (4, 4)).save(tmp_path / "a.png")
+
+    def cancel():
+        raise TaskCanceled
+
+    with pytest.raises(TaskCanceled):
+        discover_workspace(tmp_path, [], checkpoint=cancel)

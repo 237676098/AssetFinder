@@ -4,12 +4,13 @@ from assetfinder.app import create_app
 from assetfinder.core.assets_store import list_asset_cards
 from assetfinder.core.workspaces import add_workspace
 from assetfinder.indexing.pipeline import IndexPipeline
+from support import scan_workspace_sync
 
 
 def _seed(settings, db, sample_tree):
     pipeline = IndexPipeline(db, settings, lambda event_type, payload: None)
     ws = add_workspace(db, str(sample_tree))
-    pipeline.scan_workspace(ws.id)
+    scan_workspace_sync(pipeline, db, ws.id)
     cards, _ = list_asset_cards(
         db, kinds=None, workspace_id=ws.id, only_ready=False, offset=0, limit=20
     )

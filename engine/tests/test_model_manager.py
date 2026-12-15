@@ -1,15 +1,14 @@
 import time
 
-from fastapi.testclient import TestClient
-
 from assetfinder.app import create_app
-from assetfinder.core.assets_store import assets_without_embeddings
 from assetfinder.core.workspaces import add_workspace
 from assetfinder.indexing.pipeline import IndexPipeline
-from assetfinder.models.downloader import DownloadPaused, IntegrityError
+from assetfinder.models.downloader import IntegrityError
 from assetfinder.models.manager import ModelManager
 from assetfinder.models.manifest import ModelFile, ModelManifest
 from assetfinder.search.embedder import EMBEDDING_VERSION
+from fastapi.testclient import TestClient
+from support import scan_workspace_sync
 
 
 def _manifest() -> ModelManifest:
@@ -41,141 +40,149 @@ def _wait(predicate, timeout=10.0):
     raise AssertionError("condition not met in time")
 
 
-def _success_factory(settings, manifest):
-    def factory(on_progress):
-        class Downloader:
-            def download(self, pause_event):
-                path = _model_path(settings, manifest)
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_bytes(b"fake")
-                return path.parent
-
-        return Downloader()
-
-    return factory
+def _task(center, task_id):
+    snap = center.snapshot()
+    return next(t for t in snap["recent"] + snap["active"] if t["id"] == task_id)
 
 
-def test_download_state_machine(settings, fake_embedder):
+class FakeDownloader:
+    def __init__(self, settings, manifest, fail=None, calls=None):
+        self._settings = settings
+        self._manifest = manifest
+        self._fail = fail
+        self._calls = calls
+
+    def download(self, task, on_progress):
+        if self._calls is not None:
+            self._calls.append(1)
+        if self._fail is not None:
+            raise self._fail
+        path = _model_path(self._settings, self._manifest)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"fake")
+        on_progress(0, 4)
+        return path.parent
+
+
+def _manager(
+    settings,
+    task_center,
+    embedder,
+    *,
+    ready=None,
+    fail=None,
+    factory=None,
+):
     manifest = _manifest()
-    events = []
+    on_ready = (lambda emb: ready.append(emb)) if ready is not None else (lambda emb: None)
+    return ModelManager(
+        settings,
+        manifest,
+        lambda path: embedder,
+        task_center,
+        on_ready,
+        downloader_factory=factory
+        or (lambda models_dir, m: FakeDownloader(settings, manifest, fail=fail)),
+    )
+
+
+def test_prepare_downloads_and_loads(settings, task_center, fake_embedder):
+    ready = []
+    manager = _manager(settings, task_center, fake_embedder, ready=ready)
+    ctx = manager.prepare(force_download=True)
+    assert ctx is not None
+    assert task_center.wait_until_terminal(ctx.id, 5)
+
+    task = _task(task_center, ctx.id)
+    assert task["state"] == "succeeded"
+    assert task["phase"] == "load"
+    assert ready == [fake_embedder]
+    assert manager.status().state == "ready"
+
+
+def test_installed_model_only_loads(settings, task_center, fake_embedder):
+    manifest = _manifest()
+    path = _model_path(settings, manifest)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"fake")
+
+    def factory(models_dir, m):
+        raise AssertionError("已安装模型不应重新下载")
+
     manager = ModelManager(
         settings,
         manifest,
-        lambda path: fake_embedder,
-        lambda event_type, payload: events.append((event_type, payload)),
-        downloader_factory=_success_factory(settings, manifest),
-    )
-    manager.start_download()
-    _wait(lambda: manager.status().state == "ready")
-    assert manager.embedder() is fake_embedder
-    assert any(
-        event_type == "model_state" and payload.get("state") == "ready"
-        for event_type, payload in events
-    )
-
-
-def test_pause_and_retry(settings, fake_embedder):
-    manifest = _manifest()
-    calls = {"count": 0}
-
-    def factory(on_progress):
-        calls["count"] += 1
-        if calls["count"] == 1:
-
-            class Pausing:
-                def download(self, pause_event):
-                    pause_event.wait(2)
-                    raise DownloadPaused("paused")
-
-            return Pausing()
-
-        class Success:
-            def download(self, pause_event):
-                path = _model_path(settings, manifest)
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_bytes(b"fake")
-                return path.parent
-
-        return Success()
-
-    manager = ModelManager(
-        settings,
-        manifest,
-        lambda path: fake_embedder,
-        lambda event_type, payload: None,
+        lambda p: fake_embedder,
+        task_center,
+        lambda emb: None,
         downloader_factory=factory,
     )
-    manager.start_download()
-    _wait(lambda: manager.status().state == "downloading")
-    manager.pause()
-    _wait(lambda: manager.status().state == "paused")
-    manager.retry()
-    _wait(lambda: manager.status().state == "ready")
+    ctx = manager.start_if_installed()
+    assert ctx is not None
+    assert task_center.wait_until_terminal(ctx.id, 5)
+    assert _task(task_center, ctx.id)["state"] == "succeeded"
+    assert manager.status().state == "ready"
 
 
-def test_sha_mismatch_sets_error_and_session_reports_it(settings, fake_embedder):
-    manifest = _manifest()
+def test_load_failure_sets_error(settings, task_center):
+    class BadEmbedder:
+        ready = False
 
-    def factory(on_progress):
-        class Broken:
-            def download(self, pause_event):
-                raise IntegrityError("checksum mismatch")
+        def load(self):
+            raise RuntimeError("load boom")
 
-        return Broken()
+    manager = _manager(settings, task_center, BadEmbedder())
+    ctx = manager.prepare(force_download=True)
+    assert ctx is not None
+    assert task_center.wait_until_terminal(ctx.id, 5)
 
-    manager = ModelManager(
+    assert _task(task_center, ctx.id)["state"] == "failed"
+    assert manager.status().state == "error"
+    assert "load boom" in (manager.status().error or "")
+
+
+def test_download_failure_sets_error(settings, task_center, fake_embedder):
+    manager = _manager(
         settings,
-        manifest,
-        lambda path: fake_embedder,
-        lambda event_type, payload: None,
-        downloader_factory=factory,
+        task_center,
+        fake_embedder,
+        fail=IntegrityError("checksum mismatch"),
     )
-    manager.start_download()
-    _wait(lambda: manager.status().state == "error")
+    ctx = manager.prepare(force_download=True)
+    assert ctx is not None
+    assert task_center.wait_until_terminal(ctx.id, 5)
+
+    assert _task(task_center, ctx.id)["state"] == "failed"
+    assert manager.status().state == "error"
+    assert "checksum" in (manager.status().error or "")
+
+
+def test_session_reports_model_error(settings, task_center):
+    class BadEmbedder:
+        ready = False
+
+        def load(self):
+            raise RuntimeError("load boom")
+
+    manager = _manager(settings, task_center, BadEmbedder(), fail=IntegrityError("bad"))
+    ctx = manager.prepare(force_download=True)
+    assert ctx is not None
+    assert task_center.wait_until_terminal(ctx.id, 5)
 
     app = create_app(settings)
     app.state.model_manager = manager
     client = TestClient(app)
     response = client.get(
-        "/api/session",
-        headers={"X-AssetFinder-Token": settings.token},
+        "/api/session", headers={"X-AssetFinder-Token": settings.token}
     )
     assert response.status_code == 200
     assert response.json()["model"]["status"] == "error"
+    app.state.tasks.shutdown()
 
 
-def test_ready_triggers_backfill(settings, db, sample_tree, fake_embedder, vector_store):
-    pipeline = IndexPipeline(
-        db, settings, lambda event_type, payload: None, vectors=vector_store
-    )
-    ws = add_workspace(db, str(sample_tree))
-    pipeline.scan_workspace(ws.id)
-    assert len(assets_without_embeddings(db, 100)) == 4
-
-    manifest = _manifest()
-    manager = ModelManager(
-        settings,
-        manifest,
-        lambda path: fake_embedder,
-        lambda event_type, payload: None,
-        downloader_factory=_success_factory(settings, manifest),
-    )
-    manager.attach_pipeline(pipeline)
-    manager.start_download()
-    _wait(lambda: manager.status().state == "ready")
-    _wait(lambda: len(assets_without_embeddings(db, 100)) == 0)
-
-    hits = vector_store.search(
-        [1.0] + [0.0] * 511,
-        workspace_ids=None,
-        kinds=None,
-        only_ready=False,
-        limit=10,
-    )
-    assert hits
-
-
-def test_new_assets_get_vectors_when_model_ready(settings, db, sample_tree, fake_embedder, vector_store):
+def test_new_assets_get_vectors_when_model_ready(
+    settings, db, sample_tree, fake_embedder, vector_store
+):
     pipeline = IndexPipeline(
         db,
         settings,
@@ -184,7 +191,7 @@ def test_new_assets_get_vectors_when_model_ready(settings, db, sample_tree, fake
         embedder=fake_embedder,
     )
     ws = add_workspace(db, str(sample_tree))
-    pipeline.scan_workspace(ws.id)
+    scan_workspace_sync(pipeline, db, ws.id)
     with db.connect() as conn:
         versions = [row[0] for row in conn.execute("select embedding_version from assets")]
     assert versions and all(version == EMBEDDING_VERSION for version in versions)

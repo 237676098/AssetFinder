@@ -1,10 +1,6 @@
 import io
 import time
 
-import pytest
-from fastapi.testclient import TestClient
-from PIL import Image
-
 from assetfinder.app import create_app
 from assetfinder.core.assets_store import list_asset_cards
 from assetfinder.core.lancedb_store import VectorRow
@@ -12,6 +8,9 @@ from assetfinder.core.workspaces import add_workspace
 from assetfinder.indexing.pipeline import IndexPipeline
 from assetfinder.search.image_query import ImageQueryCache
 from assetfinder.search.service import SearchFilters, SearchRequest, search_assets
+from fastapi.testclient import TestClient
+from PIL import Image
+from support import scan_workspace_sync
 
 
 def _basis(index: int) -> list[float]:
@@ -23,7 +22,7 @@ def _basis(index: int) -> list[float]:
 def _seed(settings, db, store, tree, with_b: bool = True):
     pipeline = IndexPipeline(db, settings, lambda event_type, payload: None)
     ws = add_workspace(db, str(tree))
-    pipeline.scan_workspace(ws.id)
+    scan_workspace_sync(pipeline, db, ws.id)
     cards, _ = list_asset_cards(db, kinds=None, workspace_id=ws.id, only_ready=False, offset=0, limit=100)
     ids = {card.display_name: card.id for card in cards}
     rows = [VectorRow(ids["a"], ws.id, "image", "ready", _basis(0))]

@@ -4,15 +4,40 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
-
-from assetfinder.models.downloader import (
-    DownloadPaused,
-    IntegrityError,
-    ModelDownloader,
-)
+from assetfinder.core.tasks import TaskCanceled, TaskPaused
+from assetfinder.models.downloader import IntegrityError, ModelDownloader
 from assetfinder.models.manifest import ModelFile, ModelManifest, load_manifest
 
 BODY = b"assetfinder-model-" * 8192
+
+
+class FakeTask:
+    def __init__(self) -> None:
+        self.steps: list[str] = []
+        self.items: list[str] = []
+        self.paused = False
+        self.canceled = False
+
+    def set_step(self, step):
+        self.steps.append(step)
+
+    def set_item(self, item):
+        self.items.append(item)
+
+    def poll(self):
+        if self.canceled:
+            raise TaskCanceled
+        if self.paused:
+            raise TaskPaused
+
+    def checkpoint(self):
+        if self.canceled:
+            raise TaskCanceled
+
+    def wait_until_resumed(self):
+        if self.canceled:
+            raise TaskCanceled
+        self.paused = False
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -76,20 +101,22 @@ def _manifest(server, urls=None, sha=None):
 
 
 def test_downloads_and_verifies(tmp_path, model_server):
-    target = ModelDownloader(tmp_path, _manifest(model_server), lambda progress: None).download(
-        threading.Event()
+    task = FakeTask()
+    target = ModelDownloader(tmp_path, _manifest(model_server)).download(
+        task, lambda index, downloaded: None
     )
     downloaded = target / "model.bin"
     assert downloaded.read_bytes() == BODY
     assert not (target / "model.bin.part").exists()
+    assert "verify" in task.steps
 
 
 def test_resumes_from_part(tmp_path, model_server):
     part = tmp_path / "test-model" / "model.bin.part"
     part.parent.mkdir(parents=True)
     part.write_bytes(BODY[:4096])
-    ModelDownloader(tmp_path, _manifest(model_server), lambda progress: None).download(
-        threading.Event()
+    ModelDownloader(tmp_path, _manifest(model_server)).download(
+        FakeTask(), lambda index, downloaded: None
     )
     assert _Handler.requests[-1].headers["Range"] == "bytes=4096-"
 
@@ -97,26 +124,49 @@ def test_resumes_from_part(tmp_path, model_server):
 def test_sha_mismatch_keeps_part_and_raises(tmp_path, model_server):
     bad = _manifest(model_server, sha="0" * 64)
     with pytest.raises(IntegrityError):
-        ModelDownloader(tmp_path, bad, lambda progress: None).download(threading.Event())
+        ModelDownloader(tmp_path, bad).download(
+            FakeTask(), lambda index, downloaded: None
+        )
     assert (tmp_path / "test-model" / "model.bin.part").exists()
 
 
 def test_falls_back_to_second_mirror(tmp_path, model_server):
     base = f"http://127.0.0.1:{model_server.server_address[1]}"
     manifest = _manifest(model_server, urls=(f"{base}/missing.bin", f"{base}/model.bin"))
-    target = ModelDownloader(tmp_path, manifest, lambda progress: None).download(threading.Event())
+    target = ModelDownloader(tmp_path, manifest).download(
+        FakeTask(), lambda index, downloaded: None
+    )
     assert (target / "model.bin").read_bytes() == BODY
 
 
-def test_pause_stops_download(tmp_path, model_server):
-    pause = threading.Event()
-    downloader = ModelDownloader(
-        tmp_path,
-        _manifest(model_server),
-        lambda progress: pause.set(),
+def test_pause_closes_stream_and_resumes_with_range(tmp_path, model_server):
+    task = FakeTask()
+    paused = {"done": False}
+
+    def on_progress(index, downloaded):
+        if not paused["done"]:
+            paused["done"] = True
+            task.paused = True
+
+    target = ModelDownloader(tmp_path, _manifest(model_server)).download(
+        task, on_progress
     )
-    with pytest.raises(DownloadPaused):
-        downloader.download(pause)
+    assert (target / "model.bin").read_bytes() == BODY
+    ranges = [request.headers.get("Range") for request in _Handler.requests]
+    assert any(value and value.startswith("bytes=") for value in ranges)
+
+
+def test_cancel_stops_download_and_keeps_part(tmp_path, model_server):
+    task = FakeTask()
+    canceled = {"done": False}
+
+    def on_progress(index, downloaded):
+        if not canceled["done"]:
+            canceled["done"] = True
+            task.canceled = True
+
+    with pytest.raises(TaskCanceled):
+        ModelDownloader(tmp_path, _manifest(model_server)).download(task, on_progress)
     assert (tmp_path / "test-model" / "model.bin.part").exists()
 
 

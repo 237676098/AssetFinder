@@ -1,7 +1,7 @@
 import logging
-import threading
+import sqlite3
 import time
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Sequence
 
@@ -11,7 +11,6 @@ from ..config import Settings
 from ..core.assets_store import (
     AssetRecord,
     asset_files_of,
-    assets_without_embeddings,
     delete_assets,
     list_assets_of_workspace,
     mark_embedded,
@@ -22,9 +21,16 @@ from ..core.labels import auto_caption
 from ..core.lancedb_store import VectorRow
 from ..core.models import FileStat
 from ..core.settings_store import get_str, set_str
-from ..core.workspaces import Workspace, get_workspace, touch_workspace_scan
+from ..core.tasks import Pipeline, Stage, TaskCanceled, TaskContext
+from ..core.workspaces import (
+    Workspace,
+    WorkspaceNotFound,
+    get_workspace,
+    touch_workspace_scan,
+)
 from ..search.embedder import EMBEDDING_VERSION
-from .apng import read_apng_meta
+from ..spine_render import SpineRenderer, SpineRenderError
+from .apng import is_apng, read_apng_meta
 from .fingerprint import asset_id, file_stats, fingerprint_files
 from .scanner import DiscoveredAsset, discover_workspace
 from .spine import (
@@ -34,13 +40,9 @@ from .spine import (
     parse_skel_version,
     parse_spine_json,
 )
-from ..spine_render import SpineRenderer, SpineRenderError
 from .thumbnails import (
-    PreviewError,
     make_apng_thumbnail,
     make_image_thumbnail,
-    make_spine_preview,
-    make_spine_thumbnail,
     save_png,
     save_webp,
 )
@@ -50,23 +52,18 @@ logger = logging.getLogger(__name__)
 INDEX_VERSION = "2026-12-09-spine-frame-v2"
 
 
-@dataclass(frozen=True)
-class ScanSummary:
-    workspace_id: str
-    discovered: int
-    added: int
-    updated: int
-    deleted: int
-    failed: int
-
-
-@dataclass(frozen=True)
-class IndexStatus:
-    running: bool
-    paused: bool
-    workspace_id: str | None
-    done: int
-    total: int
+@dataclass
+class IndexRun:
+    workspace: Workspace
+    assets: list[DiscoveredAsset] = field(default_factory=list)
+    existing: dict[str, AssetRecord] = field(default_factory=dict)
+    existing_files: dict[str, list[FileStat]] = field(default_factory=dict)
+    needs_reindex: bool = False
+    seen: set[str] = field(default_factory=set)
+    added: int = 0
+    updated: int = 0
+    deleted: int = 0
+    failed: int = 0
 
 
 def _file_signature(stats: Sequence[FileStat]) -> list[tuple[str, int, float]]:
@@ -75,6 +72,14 @@ def _file_signature(stats: Sequence[FileStat]) -> list[tuple[str, int, float]]:
 
 def _files_match(stored: Sequence[FileStat], current: Sequence[FileStat]) -> bool:
     return bool(stored) and _file_signature(stored) == _file_signature(current)
+
+
+def _workspace_exists(db: Database, workspace_id: str) -> bool:
+    try:
+        get_workspace(db, workspace_id)
+        return True
+    except WorkspaceNotFound:
+        return False
 
 
 class IndexPipeline:
@@ -94,47 +99,20 @@ class IndexPipeline:
         self._caption_vectors = caption_vectors
         self._embedder = embedder
         self._spine_renderer = SpineRenderer(settings.spine_render_service)
-        self._pause_gate = threading.Event()
-        self._pause_gate.set()
-        self._status_lock = threading.Lock()
-        self._status = IndexStatus(False, False, None, 0, 0)
-
-    def _set_status(self, status: IndexStatus) -> None:
-        with self._status_lock:
-            self._status = status
-        self._publish(
-            "index_progress",
-            {
-                "running": status.running,
-                "paused": status.paused,
-                "workspace_id": status.workspace_id,
-                "done": status.done,
-                "total": status.total,
-            },
-        )
-
-    def status(self) -> IndexStatus:
-        with self._status_lock:
-            return self._status
-
-    def pause(self) -> None:
-        self._pause_gate.clear()
-        self._set_status(replace(self.status(), paused=True))
-
-    def resume(self) -> None:
-        self._pause_gate.set()
-        self._set_status(replace(self.status(), paused=False))
 
     def set_embedder(self, embedder) -> None:
         self._embedder = embedder
 
-    def _embed_asset(self, record: AssetRecord) -> bool:
-        if (
-            self._embedder is None
-            or self._vectors is None
-            or not getattr(self._embedder, "ready", False)
-            or not record.thumbnail_key
-        ):
+    @property
+    def embedder_ready(self) -> bool:
+        return (
+            self._embedder is not None
+            and self._vectors is not None
+            and getattr(self._embedder, "ready", False)
+        )
+
+    def embed_asset(self, record: AssetRecord) -> bool:
+        if not self.embedder_ready or not record.thumbnail_key:
             return False
         thumbnail = self._settings.thumbnails_dir / record.thumbnail_key
         if not thumbnail.is_file():
@@ -159,135 +137,154 @@ class IndexPipeline:
             logger.exception("资产向量化失败：%s", record.primary_path)
             return False
 
-    def backfill_embeddings(self) -> int:
-        if (
-            self._embedder is None
-            or self._vectors is None
-            or not getattr(self._embedder, "ready", False)
-        ):
-            return 0
-        embedded = 0
-        for record in assets_without_embeddings(self._db, 10000):
-            if self._embed_asset(record):
-                embedded += 1
-        self._vectors.optimize()
-        return embedded
+    def optimize_vectors(self) -> None:
+        if self._vectors is not None:
+            self._vectors.optimize()
 
-    def scan_workspace(self, workspace_id: str) -> ScanSummary:
-        workspace = get_workspace(self._db, workspace_id)
-        discovered = discover_workspace(Path(workspace.path), workspace.exclude_globs)
-        existing = {asset.id: asset for asset in list_assets_of_workspace(self._db, workspace_id)}
-        existing_files = {
-            asset_id_: asset_files_of(self._db, asset_id_)
-            for asset_id_ in existing
-        }
-
-        needs_reindex = get_str(self._db, "index_version") != INDEX_VERSION
-        total = len(discovered)
-        done = 0
-        added = updated = deleted = failed = 0
-        seen: set[str] = set()
-        self._set_status(IndexStatus(True, not self._pause_gate.is_set(), workspace_id, 0, total))
-
-        try:
-            for discovered_asset in discovered:
-                self._pause_gate.wait()
-                current_id = asset_id(workspace.id, discovered_asset.primary_path)
-                seen.add(current_id)
-                current = existing.get(current_id)
-
-                try:
-                    stats = file_stats(discovered_asset)
-                except OSError:
-                    logger.exception("无法读取文件信息：%s", discovered_asset.primary_path)
-                    stats = []
-
-                files_unchanged = current is not None and _files_match(
-                    existing_files[current_id], stats
-                )
-                if (
-                    files_unchanged
-                    and current.status != "error"
-                    and (not needs_reindex or discovered_asset.kind != "spine")
-                ):
-                    done += 1
-                    self._set_status(replace(self.status(), done=done))
-                    continue
-
-                failure: Exception | None = None
-                try:
-                    record = self._build_record(
-                        workspace, discovered_asset, stats, current_id
-                    )
-                except Exception as exc:
-                    logger.exception("资产解析失败：%s", discovered_asset.primary_path)
-                    record = self._error_record(workspace, discovered_asset, stats, current_id, exc)
-                    failure = exc
-
-                try:
-                    save_asset(self._db, record, stats)
-                except Exception as exc:
-                    logger.exception("资产入库失败：%s", discovered_asset.primary_path)
-                    failure = failure or exc
-                else:
-                    if failure is None:
-                        if current is None:
-                            added += 1
-                        else:
-                            updated += 1
-                        unchanged = current is not None and _files_match(
-                            existing_files[current_id], stats
-                        )
-                        if (
-                            unchanged
-                            and current.embedding_version
-                            and discovered_asset.kind != "spine"
-                        ):
-                            mark_embedded(
-                                self._db, current_id, current.embedding_version
-                            )
-                        else:
-                            self._embed_asset(record)
-                    self._publish("asset_changed", {"asset_id": current_id})
-
-                if failure is not None:
-                    failed += 1
-                done += 1
-                self._set_status(replace(self.status(), done=done))
-
-            deleted_ids = sorted(set(existing) - seen)
-            if deleted_ids:
-                delete_assets(self._db, deleted_ids)
-                if self._vectors is not None:
-                    self._vectors.delete(deleted_ids)
-                if self._caption_vectors is not None:
-                    self._caption_vectors.delete(deleted_ids)
-                for deleted_id in deleted_ids:
-                    self._remove_artifacts(deleted_id)
-                deleted = len(deleted_ids)
-
-            set_str(self._db, "index_version", INDEX_VERSION)
-            if self._vectors is not None:
-                self._vectors.optimize()
-            touch_workspace_scan(self._db, workspace_id, time.time())
-        finally:
-            self._set_status(
-                IndexStatus(False, False, workspace_id, done, total)
-            )
-
-        summary = ScanSummary(workspace_id, total, added, updated, deleted, failed)
-        self._publish(
-            "index_finished",
-            {
-                "workspace_id": workspace_id,
-                "discovered": total,
-                "added": added,
-                "updated": updated,
-                "deleted": deleted,
-                "failed": failed,
-            },
+    def run(self, task: TaskContext, workspace: Workspace) -> None:
+        state = IndexRun(workspace=workspace)
+        Pipeline(
+            [
+                Stage("discover", self._discover),
+                Stage("process", self._process),
+                Stage("finalize", self._finalize),
+            ]
+        ).run(task, state)
+        logger.info(
+            "索引完成：%s 新增 %s 更新 %s 删除 %s 失败 %s",
+            workspace.name,
+            state.added,
+            state.updated,
+            state.deleted,
+            state.failed,
         )
-        return summary
+
+    def _discover(self, run: IndexRun, task: TaskContext) -> None:
+        task.set_controls(can_pause=True, can_cancel=True)
+
+        def on_scan(scanned: int) -> None:
+            task.set_progress(scanned, None)
+            task.checkpoint()
+
+        run.assets = discover_workspace(
+            Path(run.workspace.path),
+            run.workspace.exclude_globs,
+            on_scan=on_scan,
+            checkpoint=task.checkpoint,
+        )
+        run.existing = {
+            asset.id: asset
+            for asset in list_assets_of_workspace(self._db, run.workspace.id)
+        }
+        run.existing_files = {
+            asset_id_: asset_files_of(self._db, asset_id_)
+            for asset_id_ in run.existing
+        }
+        run.needs_reindex = get_str(self._db, "index_version") != INDEX_VERSION
+
+    def _process(self, run: IndexRun, task: TaskContext) -> None:
+        task.set_controls(can_pause=True, can_cancel=True)
+        task.set_total(len(run.assets))
+
+        for discovered_asset in run.assets:
+            task.checkpoint()
+            task.set_item(discovered_asset.display_name)
+            current_id = asset_id(run.workspace.id, discovered_asset.primary_path)
+            run.seen.add(current_id)
+            current = run.existing.get(current_id)
+
+            try:
+                stats = file_stats(discovered_asset)
+            except OSError:
+                logger.exception("无法读取文件信息：%s", discovered_asset.primary_path)
+                stats = []
+
+            files_unchanged = current is not None and _files_match(
+                run.existing_files[current_id], stats
+            )
+            if (
+                files_unchanged
+                and current.status != "error"
+                and (not run.needs_reindex or discovered_asset.kind != "spine")
+            ):
+                task.advance()
+                continue
+
+            failure: Exception | None = None
+            try:
+                record = self._build_record(
+                    run.workspace, discovered_asset, stats, current_id, task
+                )
+            except Exception as exc:
+                logger.exception("资产解析失败：%s", discovered_asset.primary_path)
+                record = self._error_record(
+                    run.workspace, discovered_asset, stats, current_id, exc
+                )
+                failure = exc
+
+            task.checkpoint()
+            task.set_step("save")
+            try:
+                save_asset(self._db, record, stats)
+            except sqlite3.IntegrityError as exc:
+                if not _workspace_exists(self._db, run.workspace.id):
+                    raise TaskCanceled from exc
+                logger.exception("资产入库失败：%s", discovered_asset.primary_path)
+                failure = failure or exc
+            except Exception as exc:
+                logger.exception("资产入库失败：%s", discovered_asset.primary_path)
+                failure = failure or exc
+            else:
+                if failure is None:
+                    if current is None:
+                        run.added += 1
+                    else:
+                        run.updated += 1
+                    unchanged = current is not None and _files_match(
+                        run.existing_files[current_id], stats
+                    )
+                    if (
+                        unchanged
+                        and current.embedding_version
+                        and discovered_asset.kind != "spine"
+                    ):
+                        mark_embedded(
+                            self._db, current_id, current.embedding_version
+                        )
+                    else:
+                        task.set_step("embed")
+                        self.embed_asset(record)
+                self._publish("asset_changed", {"asset_id": current_id})
+
+            if failure is not None:
+                run.failed += 1
+                task.add_failed()
+            task.advance()
+
+    def _finalize(self, run: IndexRun, task: TaskContext) -> None:
+        task.set_controls(can_pause=False, can_cancel=True)
+        total = len(run.assets)
+        task.set_progress(total, total)
+
+        deleted_ids = sorted(set(run.existing) - run.seen)
+        if deleted_ids:
+            task.set_step("cleanup")
+            task.checkpoint()
+            delete_assets(self._db, deleted_ids)
+            if self._vectors is not None:
+                self._vectors.delete(deleted_ids)
+            if self._caption_vectors is not None:
+                self._caption_vectors.delete(deleted_ids)
+            for deleted_id in deleted_ids:
+                self._remove_artifacts(deleted_id)
+            run.deleted = len(deleted_ids)
+
+        set_str(self._db, "index_version", INDEX_VERSION)
+        if self._vectors is not None:
+            task.set_step("optimize")
+            task.checkpoint()
+            self.optimize_vectors()
+        touch_workspace_scan(self._db, run.workspace.id, time.time())
 
     def _build_record(
         self,
@@ -295,10 +292,22 @@ class IndexPipeline:
         discovered: DiscoveredAsset,
         stats: Sequence[FileStat],
         asset_id_: str,
+        task: TaskContext,
     ) -> AssetRecord:
         self._remove_artifacts(asset_id_)
         thumb_path = self._settings.thumbnails_dir / f"{asset_id_}.webp"
         preview_path = self._settings.previews_dir / f"{asset_id_}.png"
+
+        task.set_step("parse")
+        kind = discovered.kind
+        # 发现阶段不打开每个 PNG：大目录里冷读一次代价很高，
+        # 而这里本来就要读文件，顺带区分 APNG。
+        if (
+            kind == "image"
+            and discovered.primary_path.suffix.lower() == ".png"
+            and is_apng(discovered.primary_path)
+        ):
+            kind = "apng"
 
         status = "ready"
         error: str | None = None
@@ -308,14 +317,15 @@ class IndexPipeline:
         width: int | None = None
         height: int | None = None
 
-        if discovered.kind == "image":
+        if kind == "image":
             with Image.open(discovered.primary_path) as image:
                 width, height = image.size
+            task.set_step("thumbnail")
             thumbnail = make_image_thumbnail(discovered.primary_path)
             save_webp(thumbnail, thumb_path)
             thumbnail_key = thumb_path.name
 
-        elif discovered.kind == "apng":
+        elif kind == "apng":
             apng_meta = read_apng_meta(discovered.primary_path)
             with Image.open(discovered.primary_path) as image:
                 width, height = image.size
@@ -324,6 +334,7 @@ class IndexPipeline:
                 "duration_ms": apng_meta.duration_ms,
                 "loops": apng_meta.loops,
             }
+            task.set_step("thumbnail")
             thumbnail = make_apng_thumbnail(discovered.primary_path)
             save_webp(thumbnail, thumb_path)
             thumbnail_key = thumb_path.name
@@ -372,6 +383,7 @@ class IndexPipeline:
                     )
 
             if status == "ready" and atlas_path is not None:
+                task.set_step("spine_render")
                 render_path = self._settings.renders_dir / f"{asset_id_}.png"
                 try:
                     render = self._spine_renderer.render(
@@ -388,6 +400,7 @@ class IndexPipeline:
                     meta["render_max_alpha"] = render.get("maxAlpha")
                     meta["render_candidates"] = render.get("candidates")
                     meta["render_animations"] = render.get("animations", [])
+                    task.set_step("thumbnail")
                     with Image.open(render_path) as image:
                         width, height = image.size
                         thumbnail = make_image_thumbnail(render_path)
@@ -409,13 +422,13 @@ class IndexPipeline:
         return AssetRecord(
             id=asset_id_,
             workspace_id=workspace.id,
-            kind=discovered.kind,
+            kind=kind,
             primary_path=str(discovered.primary_path),
             related_paths=tuple(str(path) for path in discovered.related_paths),
             display_name=discovered.display_name,
             status=status,
             fingerprint=fingerprint_files(stats),
-            caption=self._caption(discovered, meta),
+            caption=auto_caption(kind, meta),
             thumbnail_key=thumbnail_key,
             preview_key=preview_key,
             width=width,
@@ -434,9 +447,6 @@ class IndexPipeline:
             return parse_spine_json(primary_path)
         version = parse_skel_version(primary_path)
         return SpineMeta(version=version, animations=(), skins=(), slots=())
-
-    def _caption(self, discovered: DiscoveredAsset, meta: dict) -> str:
-        return auto_caption(discovered.kind, meta)
 
     def _error_record(
         self,

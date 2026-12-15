@@ -6,8 +6,8 @@ class FakeRunner:
     def __init__(self):
         self.calls = []
 
-    def request_scan(self, workspace_id):
-        self.calls.append(workspace_id)
+    def request_scan(self, workspace_id, trigger):
+        self.calls.append((workspace_id, trigger))
         return True
 
 
@@ -25,7 +25,7 @@ def test_burst_events_coalesce_into_one_rescan(tmp_path):
         watcher.flush_now()
     finally:
         watcher.stop()
-    assert runner.calls == ["w"]
+    assert runner.calls == [("w", "watcher")]
 
 
 def test_disabled_workspace_not_watched(tmp_path):

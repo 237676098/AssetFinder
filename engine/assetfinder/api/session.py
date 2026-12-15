@@ -14,9 +14,6 @@ def get_session(request: Request) -> dict:
         status = manager.status()
         model = {
             "status": status.state,
-            "downloaded": status.downloaded,
-            "total": status.total,
-            "speed": status.speed,
             "error": status.error,
         }
         semantic_ready = manager.embedder() is not None

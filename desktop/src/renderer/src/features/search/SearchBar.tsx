@@ -1,5 +1,5 @@
 import { SearchOutlined } from "@ant-design/icons";
-import { Flex, Input, Tag, Typography } from "antd";
+import { Flex, Input, Spin, Tag, Typography } from "antd";
 import type { ClipboardEvent } from "react";
 
 interface Props {
@@ -9,6 +9,8 @@ interface Props {
   onPasteImage: (file: File) => void;
   semantic: boolean;
   total: number;
+  searching?: boolean;
+  pasting?: boolean;
 }
 
 export function SearchBar({
@@ -18,6 +20,8 @@ export function SearchBar({
   onPasteImage,
   semantic,
   total,
+  searching = false,
+  pasting = false,
 }: Props) {
   const handlePaste = (event: ClipboardEvent<HTMLInputElement>) => {
     const items = Array.from(event.clipboardData.items);
@@ -48,6 +52,17 @@ export function SearchBar({
       <Flex gap={8} align="center" wrap>
         <Typography.Text type="secondary">共 {total} 个结果</Typography.Text>
         {semantic ? <Tag color="blue">语义匹配</Tag> : null}
+        {pasting ? (
+          <>
+            <Spin size="small" />
+            <Typography.Text type="secondary">正在识别参考图…</Typography.Text>
+          </>
+        ) : searching ? (
+          <>
+            <Spin size="small" />
+            <Typography.Text type="secondary">搜索中…</Typography.Text>
+          </>
+        ) : null}
         <Typography.Text type="secondary">支持 Ctrl+V 粘贴图片搜索</Typography.Text>
       </Flex>
     </Flex>

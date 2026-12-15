@@ -30,6 +30,10 @@ ASSETFINDER_DATA_DIR="$TEMP/assetfinder-dev" ASSETFINDER_TOKEN=dev ASSETFINDER_P
   uv run --project engine python -m assetfinder
 ```
 
+引擎日志在终端输出的同时写入 `<数据目录>/logs/engine.log`（5MB 轮转，保留 3 份）；安装版没有终端时到该文件排查。
+
+界面顶部“引擎活动”入口和底部状态栏读取 `GET /api/activity` + SSE `activity`；暂停/继续/停止通过 `POST /api/activity/{task_id}/pause|resume|cancel`。旧的 `/api/index/status`、`/api/models/{id}/pause|retry`、`/api/vlm/pause|resume|stop` 与对应进度事件已移除，调试时不要再调用。
+
 MCP 集成还需要构建 stdio 桥：
 
 ```bash
@@ -62,7 +66,7 @@ MCP 与托盘的端到端验收：
 
 - 模型文件：`<数据目录>/models/clip-cn-vit-b-16/clip_cn_vit-b-16.pt`
 - 大小约 753MB，SHA256 见 `engine/assetfinder/models/model_manifest.json`
-- 可在应用设置中下载/暂停/重试；也可手动放入上述路径，应用会校验哈希。
+- 可在应用设置中下载；下载、校验、加载三个阶段与暂停/停止在顶部“引擎活动”中查看和操作；也可手动放入上述路径，应用会校验哈希。
 - 未就绪时：扫描、缩略图、关键词浏览、详情预览均可用；语义搜索与以图搜图关闭。
 
 集成测试可用 `ASSETFINDER_TEST_MODEL=<模型路径>` 启用真实模型编码用例，默认跳过。
@@ -71,7 +75,7 @@ MCP 与托盘的端到端验收：
 
 - 模型目录：`<数据目录>/models/qwen2.5-vl-3b-instruct/`
 - 文件：主模型 `Qwen2.5-VL-3B-Instruct-Q4_K_M.gguf`（约 1.9GB）+ `mmproj-...-Q8_0.gguf`（约 0.8GB）
-- 设置页“视觉语义标注（VLM）”中下载/暂停/重试；标注任务可后台暂停、继续或停止。
+- 设置页“视觉语义标注（VLM）”中下载；下载/校验进度、运行时启动与标注进度在顶部“引擎活动”中查看，可暂停/继续/停止。运行时释放使用设置页的“停止运行时”。
 - 运行时使用随包内置的 llama.cpp Vulkan 版本；有 Vulkan GPU 时自动 offload，否则回退 CPU。
 - 未下载/未标注时不影响普通检索；已有 caption 会参与关键词与 facet 加权。
 
@@ -139,7 +143,7 @@ uv run --project engine python scripts/make_samples.py "$TEMP/assetfinder-sample
 pnpm --dir desktop dev
 ```
 
-在界面中添加生成的 `样例` 目录，依次验证：索引进度、关键词“木箱”、APNG 单帧缩略图与悬停动画、Spine 动画名与悬停播放、Spine 预乘 Alpha 开关、详情预览与定位、搜索框粘贴图片、删除目录不删源文件、重启增量扫描、断网检索。VLM 就绪后额外验证：下载/暂停、开始标注、暂停继续、caption 出现在详情与关键词检索。
+在界面中添加生成的 `样例` 目录，依次验证：顶部“引擎活动”入口与抽屉（扫描文件数、阶段、当前素材、进度、ETA、暂停/继续/停止）、关键词“木箱”、APNG 单帧缩略图与悬停动画、Spine 动画名与悬停播放、Spine 预乘 Alpha 开关、详情预览与定位、搜索框粘贴图片（“正在识别参考图…”）、删除目录不删源文件、重启增量扫描、断网检索。VLM 就绪后额外验证：下载/校验/加载、开始标注、标注进度在活动中心、暂停继续、caption 出现在详情与关键词检索。
 
 MCP 与托盘额外验证：
 
@@ -153,9 +157,19 @@ MCP 与托盘额外验证：
 
 ## 10. 真实素材库验收
 
-测试路径：`D:\work\zuoyebang\shizi-animation`（3509 张 PNG、869 个 atlas、870 个 Spine JSON、27 张 JPG）。
+测试路径：`D:\work\zuoyebang\shizi-animation`。
 
-2026-12-05 实测结果：
+2026-12-15 实测（当前工作副本规模）：
+
+- 目录约 42.6 万个文件，其中 16.9 万个 `.svn-base`（隐藏目录整体跳过）。
+- 发现 158,545 个资产：147,235 图片 + 11,310 Spine。
+- 发现阶段 32.8s：不再逐文件打开 PNG，APNG 改到索引阶段识别。
+- 首次全量索引耗时随资产数线性增长，大库需要数小时；顶部“引擎活动”与底部状态栏显示扫描文件数/当前素材/阶段/进度/ETA，支持暂停、继续、停止；索引期间可以搜索已入库素材。
+- 9.IP动画（531 资产）实测：活动抽屉能显示 `处理素材 · 生成缩略图`、当前素材、done/total、ETA；暂停后状态栏显示“已暂停”，继续/停止与排队任务取消均生效。
+- Windows watchdog 默认监听 `LAST_ACCESS`，索引读取源文件会触发“文件变化”并排队重扫；已从监听掩码中移除该标志，重启后不再出现自触发的后续扫描。
+- 只需要部分素材时，添加互不包含的子目录或在素材库设置里配置排除规则。
+
+2026-12-05 小规模快照实测：
 
 - 结构索引：3528 个资产（2658 图片 + 870 Spine），7 个不完整（1 个缺引用图片，6 个 Spine 图集 region 与 skeleton 不匹配导致渲染失败），`.svn/` 隐藏目录被跳过；支持 `.atlas.txt` 后缀图集。
 - Spine 渲染：870 个中 863 个成功生成 512px 姿态图；失败的 6 个保留 skeleton/atlas 供播放器尝试，但不进入视觉向量。

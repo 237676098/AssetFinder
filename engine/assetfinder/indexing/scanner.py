@@ -2,15 +2,15 @@ import fnmatch
 import os
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, Sequence
+from typing import Callable, Literal, Sequence
 
-from .apng import is_apng
 from .spine import parse_atlas, parse_spine_json
 
 AssetKind = Literal["image", "apng", "spine"]
 
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp"}
 SKIP_DIR_NAMES = {"node_modules", "__pycache__"}
+PROGRESS_EVERY = 1000
 # Cocos/editor sidecar and non-asset files are never indexed.
 SKIP_FILE_SUFFIXES = {
     ".meta",
@@ -44,9 +44,15 @@ def _excluded(path: Path, root: Path, patterns: Sequence[str]) -> bool:
     return False
 
 
-def _walk_files(root: Path, exclude_globs: Sequence[str]) -> list[Path]:
+def _walk_files(
+    root: Path,
+    exclude_globs: Sequence[str],
+    on_scan: Callable[[int], None] | None = None,
+    checkpoint: Callable[[], None] | None = None,
+) -> list[Path]:
     files: list[Path] = []
     stack = [root]
+    seen = 0
     while stack:
         directory = stack.pop()
         try:
@@ -54,6 +60,12 @@ def _walk_files(root: Path, exclude_globs: Sequence[str]) -> list[Path]:
         except OSError:
             continue
         for entry in entries:
+            seen += 1
+            if seen % PROGRESS_EVERY == 0:
+                if on_scan is not None:
+                    on_scan(seen)
+                if checkpoint is not None:
+                    checkpoint()
             path = Path(entry.path)
             if entry.is_symlink():
                 continue
@@ -69,6 +81,8 @@ def _walk_files(root: Path, exclude_globs: Sequence[str]) -> list[Path]:
                 if path.suffix.lower() in SKIP_FILE_SUFFIXES:
                     continue
                 files.append(path)
+    if on_scan is not None:
+        on_scan(seen)
     return sorted(files)
 
 
@@ -115,7 +129,9 @@ def _discover_spine(atlas_path: Path, files: set[Path]) -> tuple[DiscoveredAsset
         related.add(skel_path)
     if atlas is not None:
         for page in atlas.pages:
-            page_path = (atlas_path.parent / page.name).resolve()
+            # 图集里的贴图路径可能带子目录或 `..`；只做词法归一化，
+            # 避免对每个文件调用 resolve() 产生的额外磁盘访问。
+            page_path = Path(os.path.normpath(atlas_path.parent / page.name))
             if page_path in files:
                 related.add(page_path)
 
@@ -125,18 +141,25 @@ def _discover_spine(atlas_path: Path, files: set[Path]) -> tuple[DiscoveredAsset
         related_paths=tuple(sorted(related, key=lambda path: path.as_posix())),
         display_name=primary.stem,
     )
-    claimed = {path.resolve() for path in related}
-    return asset, claimed
+    return asset, set(related)
 
 
-def discover_workspace(root: Path, exclude_globs: Sequence[str]) -> list[DiscoveredAsset]:
+def discover_workspace(
+    root: Path,
+    exclude_globs: Sequence[str],
+    *,
+    on_scan: Callable[[int], None] | None = None,
+    checkpoint: Callable[[], None] | None = None,
+) -> list[DiscoveredAsset]:
     root = Path(root).resolve()
-    files = _walk_files(root, exclude_globs)
+    files = _walk_files(root, exclude_globs, on_scan=on_scan, checkpoint=checkpoint)
     file_set = set(files)
 
     assets: list[DiscoveredAsset] = []
     claimed: set[Path] = set()
-    for path in files:
+    for index, path in enumerate(files):
+        if index % PROGRESS_EVERY == 0 and checkpoint is not None:
+            checkpoint()
         if not _is_atlas(path):
             continue
         asset, spine_files = _discover_spine(path, file_set)
@@ -144,9 +167,11 @@ def discover_workspace(root: Path, exclude_globs: Sequence[str]) -> list[Discove
             assets.append(asset)
             claimed |= spine_files
 
-    for path in files:
+    for index, path in enumerate(files):
+        if index % PROGRESS_EVERY == 0 and checkpoint is not None:
+            checkpoint()
         suffix = path.suffix.lower()
-        if suffix not in {".json", ".skel"} or path.resolve() in claimed:
+        if suffix not in {".json", ".skel"} or path in claimed:
             continue
         if suffix == ".json" and not _valid_spine_json(path):
             continue
@@ -166,16 +191,16 @@ def discover_workspace(root: Path, exclude_globs: Sequence[str]) -> list[Discove
                 display_name=base,
             )
         )
-        claimed |= {item.resolve() for item in related}
+        claimed |= set(related)
 
-    for path in files:
-        if path.resolve() in claimed:
+    for index, path in enumerate(files):
+        if index % PROGRESS_EVERY == 0 and checkpoint is not None:
+            checkpoint()
+        if path in claimed:
             continue
         suffix = path.suffix.lower()
         if suffix == ".apng":
             kind: AssetKind = "apng"
-        elif suffix == ".png":
-            kind = "apng" if is_apng(path) else "image"
         elif suffix in IMAGE_SUFFIXES:
             kind = "image"
         else:

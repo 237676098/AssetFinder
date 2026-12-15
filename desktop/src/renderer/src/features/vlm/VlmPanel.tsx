@@ -1,7 +1,11 @@
-import { Button, Progress, Space, Tag, Typography } from "antd";
+import { Button, message, Space, Tag, Typography } from "antd";
+import { useState } from "react";
 
 import { createApiClient } from "../../shared/apiClient";
 import { formatBytes } from "../../shared/formatBytes";
+import { useActivity } from "../activity/ActivityProvider";
+import { TaskControls } from "../activity/TaskControls";
+import { TaskProgress } from "../activity/TaskProgress";
 import { useVlmStatus } from "./useVlmStatus";
 
 const client = createApiClient(
@@ -11,8 +15,6 @@ const client = createApiClient(
 
 const STATES: Record<string, string> = {
   missing: "未下载",
-  downloading: "下载中",
-  paused: "已暂停",
   ready: "已就绪",
   error: "失败",
 };
@@ -26,97 +28,138 @@ const RUNTIMES: Record<string, string> = {
 
 export function VlmPanel() {
   const status = useVlmStatus();
+  const { activity, runAction } = useActivity();
+  const [busy, setBusy] = useState(false);
+
   if (!status) {
     return null;
   }
 
-  const downloadAction = () => {
-    if (status.state === "downloading") {
-      return client.post("/api/vlm/download/pause");
+  const prepareTask = activity.active.find((task) => task.kind === "vlm_prepare");
+  const annotateTask = activity.active.find((task) => task.kind === "vlm_annotate");
+  const failedAnnotate = activity.recent.find(
+    (task) => task.kind === "vlm_annotate" && task.state === "failed",
+  );
+  const failedPrepare = activity.recent.find(
+    (task) => task.kind === "vlm_prepare" && task.state === "failed",
+  );
+  const ready = status.state === "ready";
+  const error =
+    status.error ?? failedAnnotate?.error ?? failedPrepare?.error ?? null;
+
+  const download = async () => {
+    if (busy) {
+      return;
     }
-    if (status.state === "missing") {
-      return client.post("/api/vlm/download");
+    setBusy(true);
+    try {
+      const result = await client.post<{ started: boolean }>("/api/vlm/download");
+      if (!result.started) {
+        message.info("视觉模型已就绪");
+      }
+    } catch (exc) {
+      message.error(exc instanceof Error ? exc.message : "下载视觉模型失败");
+    } finally {
+      setBusy(false);
     }
-    return client.post("/api/vlm/download/retry");
+  };
+
+  const startAnnotate = async () => {
+    if (busy) {
+      return;
+    }
+    setBusy(true);
+    try {
+      const result = await client.post<{ started: boolean }>(
+        "/api/vlm/annotate",
+        {},
+      );
+      if (!result.started) {
+        message.info({
+          content: "暂无可标注的素材，请先等待素材索引完成。",
+          key: "vlm-annotate-empty",
+        });
+      } else {
+        message.success({
+          content: "已开始标注，可在顶部“引擎活动”查看进度",
+          key: "vlm-annotate-started",
+        });
+      }
+    } catch (exc) {
+      message.error(exc instanceof Error ? exc.message : "开始标注失败");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const stopRuntime = async () => {
+    if (busy) {
+      return;
+    }
+    setBusy(true);
+    try {
+      await client.post("/api/vlm/runtime/stop");
+    } catch (exc) {
+      message.error(exc instanceof Error ? exc.message : "停止视觉模型失败");
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
     <Space direction="vertical" style={{ width: "100%" }} size={8}>
       <Typography.Text strong>{status.name}</Typography.Text>
       <Space wrap>
-        <Tag color={status.state === "ready" ? "green" : "orange"}>
-          {STATES[status.state] ?? status.state}
+        <Tag color={ready ? "green" : "orange"}>
+          {prepareTask && status.state !== "error"
+            ? "进行中"
+            : STATES[status.state] ?? status.state}
         </Tag>
-        <Typography.Text type="secondary">
-          {formatBytes(status.downloaded)} / {formatBytes(status.total)}
-        </Typography.Text>
+        <Typography.Text type="secondary">{formatBytes(status.size)}</Typography.Text>
       </Space>
       <Typography.Text type="secondary">
         视觉标注运行时：{RUNTIMES[status.runtime] ?? status.runtime}
       </Typography.Text>
-      {status.state === "downloading" ? (
-        <Progress
-          percent={
-            status.total ? Math.round((status.downloaded / status.total) * 100) : 0
-          }
-          size="small"
-        />
+
+      {prepareTask ? (
+        <>
+          <TaskProgress task={prepareTask} />
+          <TaskControls task={prepareTask} onAction={runAction} />
+        </>
       ) : null}
-      {status.error ? (
-        <Typography.Text type="danger">{status.error}</Typography.Text>
+      {annotateTask ? (
+        <>
+          <TaskProgress task={annotateTask} />
+          <TaskControls task={annotateTask} onAction={runAction} />
+        </>
       ) : null}
+
+      {error ? <Typography.Text type="danger">{error}</Typography.Text> : null}
+
       <Space wrap>
-        <Button
-          disabled={status.state === "ready"}
-          onClick={() => void downloadAction()}
-        >
-          {status.state === "downloading"
-            ? "暂停下载"
-            : status.state === "missing"
-              ? "下载 VLM"
-              : "重试下载"}
-        </Button>
-        {status.annotating ? (
-          <>
-            <Button
-              onClick={() =>
-                void client.post(
-                  status.paused ? "/api/vlm/resume" : "/api/vlm/pause",
-                )
-              }
-            >
-              {status.paused ? "继续" : "暂停标注"}
-            </Button>
-            <Button danger onClick={() => void client.post("/api/vlm/stop")}>
-              停止
-            </Button>
-          </>
-        ) : (
+        {prepareTask ? null : (
+          <Button disabled={ready || busy} onClick={() => void download()}>
+            {ready
+              ? "视觉模型已就绪"
+              : status.state === "error"
+                ? "重新下载视觉模型"
+                : "下载视觉模型"}
+          </Button>
+        )}
+        {annotateTask ? null : (
           <Button
             type="primary"
-            disabled={status.state !== "ready"}
-            onClick={() => void client.post("/api/vlm/annotate", {})}
+            disabled={!ready || prepareTask !== undefined || busy}
+            onClick={() => void startAnnotate()}
           >
             开始标注
           </Button>
         )}
+        {status.runtime !== "stopped" && !annotateTask ? (
+          <Button onClick={() => void stopRuntime()}>停止运行时</Button>
+        ) : null}
       </Space>
-      {status.annotate_total ? (
-        <Space direction="vertical" style={{ width: "100%" }}>
-          <Progress
-            percent={Math.round(
-              (status.done / Math.max(status.annotate_total, 1)) * 100,
-            )}
-            size="small"
-          />
-          <Typography.Text type="secondary">
-            已标注 {status.done} / {status.annotate_total}
-          </Typography.Text>
-        </Space>
-      ) : null}
-      {status.annotate_error ? (
-        <Typography.Text type="danger">{status.annotate_error}</Typography.Text>
-      ) : null}
+
       <Typography.Paragraph type="secondary" style={{ marginBottom: 0 }}>
         首次需下载约 2.7GB 的本地视觉模型；标注在后台运行，可暂停或停止。标注后的主体、
         视角、摆放方式和检索标签会参与搜索与软筛选。

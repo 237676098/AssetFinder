@@ -1,12 +1,20 @@
 import logging
 import threading
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
 from ..config import Settings
+from ..core.tasks import (
+    Pipeline,
+    Stage,
+    TaskCanceled,
+    TaskCenter,
+    TaskContext,
+    TaskSpec,
+)
 from ..search.embedder import Embedder
-from .downloader import DownloadPaused, IntegrityError, ModelDownloader
+from .downloader import ModelDownloader
 from .manifest import ModelManifest
 
 logger = logging.getLogger(__name__)
@@ -15,42 +23,31 @@ logger = logging.getLogger(__name__)
 @dataclass(frozen=True)
 class ModelStatus:
     state: str
-    downloaded: int = 0
-    total: int = 0
-    speed: float = 0.0
     error: str | None = None
 
 
 class ModelManager:
-    """管理 CLIP 模型的下载、加载与向量补算。"""
+    """管理 CLIP 模型的准备任务与就绪状态。"""
 
     def __init__(
         self,
         settings: Settings,
         manifest: ModelManifest,
         embedder_factory: Callable[[Path], Embedder],
-        publish: Callable[[str, dict], None],
-        downloader_factory: Callable[[Callable[[dict], None]], ModelDownloader] | None = None,
+        tasks: TaskCenter,
+        on_ready: Callable[[Embedder], None],
+        downloader_factory: Callable[[Path, ModelManifest], ModelDownloader] | None = None,
     ) -> None:
         self._settings = settings
         self._manifest = manifest
         self._embedder_factory = embedder_factory
-        self._publish = publish
-        self._downloader_factory = downloader_factory or (
-            lambda on_progress: ModelDownloader(
-                settings.models_dir, manifest, on_progress
-            )
-        )
+        self._tasks = tasks
+        self._on_ready = on_ready
+        self._downloader_factory = downloader_factory or ModelDownloader
         self._total = sum(item.size for item in manifest.files)
         self._lock = threading.RLock()
-        self._thread: threading.Thread | None = None
-        self._pause_event = threading.Event()
         self._embedder: Embedder | None = None
-        self._pipeline = None
-        self._backfill_started = False
-        self._status = ModelStatus(
-            state="missing", downloaded=0, total=self._total
-        )
+        self._status = ModelStatus(state="missing")
 
     @property
     def manifest(self) -> ModelManifest:
@@ -67,6 +64,10 @@ class ModelManager:
             return None
         return embedder
 
+    def _set_state(self, state: str, error: str | None = None) -> None:
+        with self._lock:
+            self._status = ModelStatus(state=state, error=error)
+
     def _model_files(self) -> tuple[Path, ...]:
         return tuple(
             self._settings.models_dir / self._manifest.id / item.name
@@ -79,147 +80,80 @@ class ModelManager:
                 return False
         return True
 
-    def _set_status(self, **changes) -> ModelStatus:
+    def prepare(
+        self, *, trigger: str = "manual", force_download: bool = False
+    ) -> TaskContext | None:
         with self._lock:
-            self._status = replace(self._status, **changes)
-            status = self._status
-        self._publish(
-            "model_state",
-            {
-                "state": status.state,
-                "downloaded": status.downloaded,
-                "total": status.total,
-                "speed": status.speed,
-                "error": status.error,
-            },
-        )
-        return status
+            if self._embedder is not None and self._is_installed():
+                return None
 
-    def _on_progress(self, progress: dict) -> None:
-        current = progress.get("file")
+        stages = []
+        if force_download or not self._is_installed():
+            stages.append(Stage("download", self._download_stage))
+        stages.append(Stage("load", self._load_stage))
+
+        return self._tasks.submit(
+            TaskSpec(
+                kind="model_prepare",
+                subject_id=self._manifest.id,
+                subject_name=self._manifest.name,
+                trigger=trigger,
+                serial_group="model_prepare",
+                dedupe_key=self._manifest.id,
+                can_pause=True,
+                can_cancel=True,
+                worker=lambda task: Pipeline(stages).run(task, None),
+            )
+        )
+
+    def start_if_installed(self, trigger: str = "startup") -> TaskContext | None:
+        if self._embedder is not None:
+            return None
+        if self._is_installed():
+            return self.prepare(trigger=trigger)
+        self._set_state("missing")
+        return None
+
+    def _download_stage(self, _state, task: TaskContext) -> None:
+        task.set_controls(can_pause=True, can_cancel=True)
+        task.set_total(self._total)
+
+        if self._is_installed():
+            task.set_progress(self._total, self._total)
+            return
+
+        offsets = []
         prior = 0
         for item in self._manifest.files:
-            if item.name == current:
-                break
+            offsets.append(prior)
             prior += item.size
-        self._set_status(
-            downloaded=prior + int(progress.get("downloaded", 0)),
-            speed=float(progress.get("speed", 0.0)),
-        )
 
-    def _start_loading(self) -> None:
-        with self._lock:
-            if self._embedder is not None:
-                return
-            self._set_status(state="loading", error=None)
-            thread = threading.Thread(
-                target=self._load_worker,
-                name="assetfinder-model-load",
-                daemon=True,
-            )
-            self._thread = thread
-            thread.start()
+        def on_progress(index: int, downloaded: int) -> None:
+            task.set_progress(offsets[index] + downloaded, self._total)
 
-    def _load_worker(self) -> None:
+        downloader = self._downloader_factory(self._settings.models_dir, self._manifest)
+        try:
+            downloader.download(task, on_progress)
+        except TaskCanceled:
+            raise
+        except Exception as exc:
+            logger.exception("模型下载失败")
+            self._set_state("error", error=str(exc))
+            raise
+        task.set_progress(self._total, self._total)
+
+    def _load_stage(self, _state, task: TaskContext) -> None:
+        task.set_controls(can_pause=False, can_cancel=False)
+        self._set_state("loading")
         try:
             embedder = self._embedder_factory(self._model_files()[0])
             embedder.load()
         except Exception as exc:
             logger.exception("模型加载失败")
-            self._set_status(state="error", error=str(exc), speed=0.0)
-            return
+            self._set_state("error", error=str(exc))
+            raise
+
         with self._lock:
             self._embedder = embedder
-        self._set_status(
-            state="ready",
-            downloaded=self._total,
-            speed=0.0,
-            error=None,
-        )
-        self._attach_pipeline()
-
-    def start_if_installed(self) -> None:
-        with self._lock:
-            if self._embedder is not None:
-                return
-            if self._thread is not None and self._thread.is_alive():
-                return
-        if self._is_installed():
-            self._start_loading()
-        else:
-            self._set_status(state="missing", downloaded=0, speed=0.0)
-
-    def start_download(self) -> None:
-        with self._lock:
-            if self._thread is not None and self._thread.is_alive():
-                return
-            if self._embedder is not None and self._is_installed():
-                return
-            self._pause_event.clear()
-            self._set_status(
-                state="downloading",
-                downloaded=0,
-                speed=0.0,
-                error=None,
-            )
-            thread = threading.Thread(
-                target=self._download_worker,
-                name="assetfinder-model-download",
-                daemon=True,
-            )
-            self._thread = thread
-            thread.start()
-
-    def pause(self) -> None:
-        with self._lock:
-            thread = self._thread
-            if thread is None or not thread.is_alive():
-                return
-            self._pause_event.set()
-            if self._status.state == "downloading":
-                self._set_status(state="paused", speed=0.0)
-
-    def retry(self) -> None:
-        thread = self._thread
-        if thread is not None and thread.is_alive():
-            thread.join(timeout=5)
-        self.start_download()
-
-    def _download_worker(self) -> None:
-        try:
-            downloader = self._downloader_factory(self._on_progress)
-            downloader.download(self._pause_event)
-        except DownloadPaused:
-            self._set_status(state="paused", speed=0.0)
-            return
-        except IntegrityError as exc:
-            logger.exception("模型文件校验失败")
-            self._set_status(state="error", error=str(exc), speed=0.0)
-            return
-        except Exception as exc:
-            logger.exception("模型下载失败")
-            self._set_status(state="error", error=str(exc), speed=0.0)
-            return
-        self._start_loading()
-
-    def attach_pipeline(self, pipeline) -> None:
-        with self._lock:
-            self._pipeline = pipeline
-            embedder = self._embedder
-        if embedder is not None:
-            self._attach_pipeline()
-
-    def _attach_pipeline(self) -> None:
-        with self._lock:
-            pipeline = self._pipeline
-            embedder = self._embedder
-            if pipeline is None or embedder is None or self._backfill_started:
-                return
-            self._backfill_started = True
-        pipeline.set_embedder(embedder)
-        thread = threading.Thread(
-            target=pipeline.backfill_embeddings,
-            name="assetfinder-model-backfill",
-            daemon=True,
-        )
-        thread.start()
+        self._set_state("ready")
+        self._on_ready(embedder)

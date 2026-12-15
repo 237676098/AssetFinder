@@ -48,19 +48,53 @@ Codex / Claude Code ── stdio ──> assetfinder-mcp ── HTTP ──> 引
 ## 4. 索引数据流
 
 ```
-workspace → discover_workspace（分类/Spine 聚合/排除规则/跳过符号链接）
-          → 对比 asset_files 的 (path,size,mtime)
-          → 未变化跳过
-          → 解析（APNG / Spine JSON / atlas / skel 版本）
-          → 缩略图与预览
-          → CLIP 图像向量（模型就绪时）
-          → SQLite + LanceDB
-          → SSE 进度
+workspace 新增/启用 → IndexService.request_scan → TaskCenter（串行组 index，按 workspace 去重）
+          → Pipeline: discover → process → finalize
+discover: discover_workspace（目录分类/Spine 聚合/排除规则/跳过符号链接；不打开普通图片）
+process:  对比 asset_files → 未变化跳过 → 解析/缩略图/Spine 渲染/CLIP 向量 → SQLite + LanceDB
+finalize: 清理删除项 → LanceDB optimize → 更新扫描时间
+          → TaskContext 上报阶段/当前素材/进度；TaskCenter 节流推送 activity
 ```
 
-- 单后台线程 + 队列，避免与搜索争抢 CPU；同一时刻只跑一个扫描，期间新请求记为 pending。
+- 索引是 `index_scan` 任务：发现阶段上报已扫描文件数，处理阶段上报素材 done/total、当前素材与子步骤（parse/thumbnail/spine_render/embed/save），收尾阶段显示 cleanup/optimize。
+- 同一素材库同一时刻只跑一个扫描；运行期间的新请求只排队一个后续扫描，已排队任务按 workspace 去重。删除素材库先取消其任务、等待退出后再删库。
+- 发现阶段每约 1000 个条目检查暂停/取消；APNG 只在新索引阶段判定，避免大目录发现阶段逐文件打开 PNG。
+- watchdog 监听启用目录，500ms 防抖。Windows 下从 `ReadDirectoryChangesW` 掩码中移除 `FILE_NOTIFY_CHANGE_LAST_ACCESS`，否则索引读取源文件会被当成“修改”，导致每轮扫描后无限排队重扫。
 - 删除只清理索引、缩略图、向量，绝不删除源文件。
-- watchdog 监听启用目录，500ms 防抖合并为一次增量扫描。
+- 引擎日志同时写入 `<数据目录>/logs/engine.log`（5MB 轮转，保留 3 份），安装版没有终端时用于排查。
+
+### 4.1 任务与活动中心
+
+引擎内所有长任务统一为 Task，多阶段流程用 Pipeline 表达：
+
+- `TaskCenter`：任务执行、串行排队、去重、暂停/继续/取消、快照与 SSE 事件；终态最近 20 条保留在内存。
+- `TaskContext`：业务唯一的上报/控制入口：`enter_stage`、`set_progress`、`set_item`、`set_step`、`add_failed`、`checkpoint`、`poll`、`wait_until_resumed`。
+- `Pipeline` / `Stage`：线性阶段序列，阶段之间自动检查暂停/取消。
+- 状态机：`queued → running ⇄ paused → succeeded/failed/canceled`；不可中断调用期间为 `canceling`，UI 显示“正在停止…”。
+- `can_pause/can_cancel` 随阶段变化（例如模型加载阶段不可暂停），控制接口对不支持的动作返回 409。
+
+任务目录：
+
+| kind | 阶段 | 进度 | 控制 |
+| --- | --- | --- | --- |
+| `index_scan` | discover → process → finalize | 扫描文件数；素材 done/total | 暂停/取消 |
+| `model_prepare` | download（含 verify 步骤）→ load | 字节；加载不定量 | 下载可暂停/取消 |
+| `embedding_backfill` | encode | 缺失向量资产 done/total | 暂停/取消 |
+| `vlm_prepare` | download（含 verify 步骤） | 字节 | 暂停/取消 |
+| `vlm_annotate` | start_runtime → annotate → flush | 运行时不定量；候选 done/total | 暂停/取消 |
+
+接口与事件：
+
+- `GET /api/activity` → `{active: [...], recent: [...]}`。
+- `POST /api/activity/{task_id}/pause|resume|cancel`。
+- SSE 只保留 `activity`（完整快照，进度最多每 250ms 推送一次，状态/阶段/终态立即推送）与 `asset_changed`（索引期间实时刷新搜索结果）。
+- 旧的 `/api/index/status`、索引 pause/resume、模型/VLM 的 pause/retry 端点与 `index_progress/index_finished/model_state/vlm_state/vlm_progress` 事件已删除。
+
+桌面端：
+
+- Header 常驻“引擎活动”入口：运行中显示 spinner + 当前任务摘要（含 ETA），空闲显示“引擎空闲”，最近失败有红点。
+- 活动抽屉展示进行中/排队/最近任务：阶段、当前素材、进度、耗时、ETA、失败数、暂停/继续/停止；底部状态栏只保留一行摘要。
+- 设置页的模型/VLM 面板只读取领域状态（是否就绪/运行时），进度与控制与活动中心同源。
 
 ## 5. 检索数据流
 
@@ -110,6 +144,8 @@ workspace → discover_workspace（分类/Spine 聚合/排除规则/跳过符号
 ## 7. 错误处理
 
 - API 错误统一 `{"code": str, "message": str}`。
-- 单资产解析失败记录 `status="error"` 与错误文本，不中断整批。
+- 单资产解析失败记录 `status="error"` 与错误文本，不中断整批；对应任务的 `failed` 计数累加，活动中心展示失败数量。
+- 任务级异常使任务进入 `failed` 并保留错误文本与当前阶段；最近 20 条终态记录可在“引擎活动”中查看，完整堆栈写入引擎日志。
 - 模型缺失/损坏时语义检索关闭，关键词与浏览保持可用；UI 展示可行动的下载提示。
+- 删除素材库会先取消对应任务并等待退出，避免扫描继续写库触发外键错误。
 - 所有路径在读取前 `resolve()` 并校验位于已登记的 workspace 或缓存目录内。

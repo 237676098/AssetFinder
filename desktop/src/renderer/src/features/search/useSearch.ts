@@ -9,6 +9,7 @@ export interface SearchResult {
   total: number;
   semantic: boolean;
   isLoading: boolean;
+  isFetching: boolean;
   isFetchingNextPage: boolean;
   hasNextPage: boolean;
   fetchNextPage: () => void;
@@ -80,6 +81,7 @@ export function useSearch(state: SearchState, similarAssetId: string | null): Se
     total: query.data?.pages[0]?.total ?? 0,
     semantic: query.data?.pages[0]?.semantic ?? false,
     isLoading: query.isPending,
+    isFetching: query.isFetching,
     isFetchingNextPage: query.isFetchingNextPage,
     hasNextPage: query.hasNextPage,
     fetchNextPage: () => void query.fetchNextPage(),

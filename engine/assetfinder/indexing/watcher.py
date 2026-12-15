@@ -1,4 +1,5 @@
 import logging
+import sys
 import threading
 from pathlib import Path
 from typing import Sequence
@@ -7,9 +8,24 @@ from watchdog.events import FileSystemEventHandler
 from watchdog.observers import Observer
 
 from ..core.workspaces import Workspace
-from .runner import IndexRunner
+from .service import IndexService
 
 logger = logging.getLogger(__name__)
+
+
+def _create_observer() -> Observer:
+    if sys.platform != "win32":
+        return Observer()
+    # Windows 默认监听 LAST_ACCESS；索引读取源文件会被当成“修改”，
+    # 导致每轮扫描后又排队一次扫描。只保留内容/名称相关的事件。
+    from watchdog.observers.winapi import (
+        FILE_NOTIFY_CHANGE_LAST_ACCESS,
+        WATCHDOG_FILE_NOTIFY_FLAGS,
+    )
+
+    return Observer(
+        notify_filter=WATCHDOG_FILE_NOTIFY_FLAGS & ~FILE_NOTIFY_CHANGE_LAST_ACCESS
+    )
 
 
 class _Handler(FileSystemEventHandler):
@@ -25,7 +41,7 @@ class _Handler(FileSystemEventHandler):
 
 
 class WorkspaceWatcher:
-    def __init__(self, runner: IndexRunner, debounce_ms: int = 500) -> None:
+    def __init__(self, runner: IndexService, debounce_ms: int = 500) -> None:
         self._runner = runner
         self._debounce = debounce_ms / 1000.0
         self._lock = threading.Lock()
@@ -43,7 +59,7 @@ class WorkspaceWatcher:
         ]
         if not roots:
             return
-        observer = Observer()
+        observer = _create_observer()
         for root, _ in roots:
             try:
                 observer.schedule(_Handler(self), str(root), recursive=True)
@@ -95,7 +111,7 @@ class WorkspaceWatcher:
             self._pending.clear()
             self._timer = None
         for workspace_id in workspace_ids:
-            self._runner.request_scan(workspace_id)
+            self._runner.request_scan(workspace_id, "watcher")
 
     def flush_now(self) -> None:
         with self._lock:

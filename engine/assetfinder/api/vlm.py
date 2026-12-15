@@ -1,4 +1,4 @@
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 router = APIRouter()
@@ -13,33 +13,23 @@ def _manager(request: Request):
     return request.app.state.vlm_manager
 
 
-def _runner(request: Request):
-    return request.app.state.vlm_runner
+def _service(request: Request):
+    return request.app.state.vlm_service
 
 
 def _serialize(request: Request) -> dict:
     manager = _manager(request)
-    runner = _runner(request)
     manifest = manager.manifest
     status = manager.status()
-    progress = runner.status()
     return {
         "id": manifest.id,
         "name": manifest.name,
         "version": manifest.version,
         "size": sum(item.size for item in manifest.files),
         "state": status.state,
-        "downloaded": status.downloaded,
-        "total": status.total,
-        "speed": status.speed,
         "error": status.error,
         "runtime": status.runtime,
         "port": status.port,
-        "annotating": progress.running,
-        "paused": progress.paused,
-        "done": progress.done,
-        "annotate_total": progress.total,
-        "annotate_error": progress.error,
     }
 
 
@@ -49,51 +39,27 @@ def vlm_status(request: Request) -> dict:
 
 
 @router.post("/api/vlm/download", status_code=202)
-def vlm_download(request: Request) -> dict:
-    _manager(request).start_download()
-    return {"started": True}
-
-
-@router.post("/api/vlm/download/pause")
-def vlm_download_pause(request: Request) -> dict:
-    _manager(request).pause()
-    return {"paused": True}
-
-
-@router.post("/api/vlm/download/retry", status_code=202)
-def vlm_download_retry(request: Request) -> dict:
-    _manager(request).retry()
-    return {"retried": True}
+def vlm_download(request: Request, response: Response) -> dict:
+    task = _manager(request).prepare(trigger="manual", force_download=True)
+    if task is None:
+        response.status_code = 200
+        return {"started": False, "reason": "already_ready"}
+    return {"started": True, "task_id": task.id}
 
 
 @router.post("/api/vlm/annotate", status_code=202)
-def vlm_annotate(body: AnnotateBody, request: Request) -> dict:
+def vlm_annotate(body: AnnotateBody, request: Request, response: Response) -> dict:
     manager = _manager(request)
     if manager.status().state != "ready":
         raise HTTPException(
             status_code=409,
             detail={"code": "vlm_not_ready", "message": "VLM 模型尚未下载完成"},
         )
-    _runner(request).start(body.workspace_id, body.limit)
-    return {"started": True}
-
-
-@router.post("/api/vlm/pause")
-def vlm_pause(request: Request) -> dict:
-    _runner(request).pause()
-    return {"paused": True}
-
-
-@router.post("/api/vlm/resume")
-def vlm_resume(request: Request) -> dict:
-    _runner(request).resume()
-    return {"resumed": True}
-
-
-@router.post("/api/vlm/stop")
-def vlm_stop(request: Request) -> dict:
-    _runner(request).stop()
-    return {"stopped": True}
+    started, task_id = _service(request).start(body.workspace_id, body.limit)
+    if not started:
+        response.status_code = 200
+        return {"started": False, "reason": "no_candidates"}
+    return {"started": True, "task_id": task_id}
 
 
 @router.post("/api/vlm/runtime/stop")

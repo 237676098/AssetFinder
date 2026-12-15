@@ -248,6 +248,33 @@ def assets_without_embeddings(db: Database, limit: int) -> list[AssetRecord]:
     return [_row_to_record(row) for row in rows]
 
 
+def count_assets_without_embeddings(db: Database) -> int:
+    with db.connect() as conn:
+        row = conn.execute(
+            "select count(*) from assets where embedding_version is null"
+        ).fetchone()
+    return int(row[0])
+
+
+def assets_without_embeddings_after(
+    db: Database, after_id: str | None, limit: int
+) -> list[AssetRecord]:
+    with db.connect() as conn:
+        if after_id is None:
+            rows = conn.execute(
+                "select * from assets where embedding_version is null"
+                " order by id limit ?",
+                (limit,),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "select * from assets where embedding_version is null and id > ?"
+                " order by id limit ?",
+                (after_id, limit),
+            ).fetchall()
+    return [_row_to_record(row) for row in rows]
+
+
 def update_asset_meta(db: Database, asset_id: str, meta: dict) -> None:
     with db.connect() as conn:
         conn.execute(

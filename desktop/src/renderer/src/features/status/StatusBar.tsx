@@ -1,44 +1,39 @@
-import { Button, Flex, Progress, Typography } from "antd";
+import { Flex, Progress, Typography } from "antd";
 
-import { createApiClient } from "../../shared/apiClient";
-import { useIndexStatus } from "../../shared/useIndexStatus";
+import type { ActivitySnapshot } from "../../../../shared/types";
+import { summarizeActivity } from "../activity/activitySummary";
 
-export function StatusBar() {
-  const status = useIndexStatus();
-  const client = createApiClient(
-    window.assetfinder.engine.baseUrl,
-    window.assetfinder.engine.token,
-  );
+interface Props {
+  activity: ActivitySnapshot;
+  onOpen: () => void;
+}
 
-  const togglePause = () => {
-    void client.post(status.paused ? "/api/index/resume" : "/api/index/pause");
-  };
+export function StatusBar({ activity, onOpen }: Props) {
+  const summary = summarizeActivity(activity);
+  const primary = activity.active[0];
+  const percent =
+    primary?.total && primary.total > 0
+      ? Math.min(100, Math.round((primary.done / primary.total) * 100))
+      : null;
 
   return (
     <Flex
       align="center"
       gap={12}
-      style={{ padding: "8px 16px", borderTop: "1px solid rgba(255,255,255,0.08)" }}
+      onClick={onOpen}
+      style={{
+        padding: "8px 16px",
+        borderTop: "1px solid rgba(255,255,255,0.08)",
+        cursor: "pointer",
+      }}
     >
-      <Typography.Text type="secondary">
-        {status.running
-          ? `正在索引 ${status.done} / ${status.total}`
-          : status.total > 0
-            ? `上次索引 ${status.total} 个素材`
-            : "索引空闲"}
+      <Typography.Text type="secondary">{summary.statusBar}</Typography.Text>
+      {primary && percent !== null && primary.state === "running" ? (
+        <Progress percent={percent} size="small" style={{ width: 180 }} />
+      ) : null}
+      <Typography.Text type="secondary" style={{ marginLeft: "auto" }}>
+        查看任务
       </Typography.Text>
-      {status.running ? (
-        <Progress
-          percent={status.total ? Math.round((status.done / status.total) * 100) : 0}
-          size="small"
-          style={{ width: 180 }}
-        />
-      ) : null}
-      {status.running ? (
-        <Button size="small" onClick={togglePause}>
-          {status.paused ? "继续" : "暂停"}
-        </Button>
-      ) : null}
     </Flex>
   );
 }

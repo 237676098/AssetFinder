@@ -1,12 +1,13 @@
 from assetfinder.core.assets_store import list_asset_cards
 from assetfinder.core.workspaces import add_workspace
 from assetfinder.indexing.pipeline import IndexPipeline
+from support import scan_workspace_sync
 
 
 def test_browse_filters_and_pagination(settings, db, sample_tree):
     pipeline = IndexPipeline(db, settings, lambda event_type, payload: None)
     ws = add_workspace(db, str(sample_tree))
-    pipeline.scan_workspace(ws.id)
+    scan_workspace_sync(pipeline, db, ws.id)
 
     first, total = list_asset_cards(
         db, kinds=frozenset({"image"}), workspace_id=None, only_ready=False, offset=0, limit=1
@@ -27,7 +28,7 @@ def test_browse_filters_and_pagination(settings, db, sample_tree):
 def test_browse_supports_multiple_kinds(settings, db, sample_tree):
     pipeline = IndexPipeline(db, settings, lambda event_type, payload: None)
     ws = add_workspace(db, str(sample_tree))
-    pipeline.scan_workspace(ws.id)
+    scan_workspace_sync(pipeline, db, ws.id)
 
     cards, total = list_asset_cards(
         db,
@@ -44,7 +45,7 @@ def test_browse_supports_multiple_kinds(settings, db, sample_tree):
 def test_size_filter_uses_long_edge(settings, db, sample_tree):
     pipeline = IndexPipeline(db, settings, lambda event_type, payload: None)
     ws = add_workspace(db, str(sample_tree))
-    pipeline.scan_workspace(ws.id)
+    scan_workspace_sync(pipeline, db, ws.id)
 
     cards, total = list_asset_cards(
         db,

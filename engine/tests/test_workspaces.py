@@ -1,8 +1,10 @@
-import pytest
-from fastapi.testclient import TestClient
+import threading
+import time
 
+import pytest
 from assetfinder.app import create_app
 from assetfinder.core.db import Database
+from assetfinder.core.tasks import TaskSpec
 from assetfinder.core.workspaces import (
     WorkspaceError,
     add_workspace,
@@ -11,6 +13,7 @@ from assetfinder.core.workspaces import (
     list_workspaces,
     update_workspace,
 )
+from fastapi.testclient import TestClient
 
 
 def test_add_and_list_workspace(db, tmp_path):
@@ -91,3 +94,99 @@ def test_api_overlap_returns_readable_error(settings, tmp_path):
     r = client.post("/api/workspaces", json={"path": str(nested)}, headers=headers)
     assert r.status_code == 400
     assert r.json()["detail"]["code"] == "workspace_error"
+
+
+def test_api_add_starts_scan(settings, tmp_path, monkeypatch):
+    Database(settings.db_path).initialize()
+    app = create_app(settings)
+    scanned = []
+    monkeypatch.setattr(
+        app.state.index_service,
+        "request_scan",
+        lambda workspace_id, trigger: scanned.append((workspace_id, trigger)),
+    )
+    client = TestClient(app)
+    created = client.post(
+        "/api/workspaces",
+        json={"path": str(tmp_path)},
+        headers={"X-AssetFinder-Token": settings.token},
+    )
+    assert created.status_code == 200
+    assert scanned == [(created.json()["id"], "workspace_added")]
+
+
+def test_api_update_starts_scan(settings, db, tmp_path, monkeypatch):
+    workspace = add_workspace(db, str(tmp_path))
+    update_workspace(db, workspace.id, enabled=False)
+    app = create_app(settings)
+    scanned = []
+    monkeypatch.setattr(
+        app.state.index_service,
+        "request_scan",
+        lambda workspace_id, trigger: scanned.append((workspace_id, trigger)),
+    )
+    client = TestClient(app)
+    response = client.patch(
+        f"/api/workspaces/{workspace.id}",
+        json={"enabled": True},
+        headers={"X-AssetFinder-Token": settings.token},
+    )
+    assert response.status_code == 200
+    assert scanned == [(workspace.id, "workspace_enabled")]
+
+
+def test_api_manual_scan_returns_task(settings, tmp_path, monkeypatch):
+    app = create_app(settings)
+    client = TestClient(app)
+    headers = {"X-AssetFinder-Token": settings.token}
+    created = client.post(
+        "/api/workspaces", json={"path": str(tmp_path)}, headers=headers
+    ).json()
+
+    def request_scan(workspace_id, trigger):
+        return type("Task", (), {"id": "tsk_manual"})()
+
+    monkeypatch.setattr(app.state.index_service, "request_scan", request_scan)
+    response = client.post(f"/api/workspaces/{created['id']}/scan", headers=headers)
+    assert response.status_code == 202
+    assert response.json() == {"started": True, "task_id": "tsk_manual"}
+    app.state.tasks.shutdown()
+
+
+def test_api_delete_cancels_running_scan(settings, tmp_path, monkeypatch):
+    app = create_app(settings)
+    running = threading.Event()
+
+    def request_scan(workspace_id, trigger):
+        def worker(task):
+            running.set()
+            while True:
+                task.checkpoint()
+                time.sleep(0.01)
+
+        return app.state.tasks.submit(
+            TaskSpec(
+                kind="index_scan",
+                subject_id=workspace_id,
+                worker=worker,
+                can_cancel=True,
+            )
+        )
+
+    monkeypatch.setattr(app.state.index_service, "request_scan", request_scan)
+    client = TestClient(app)
+    headers = {"X-AssetFinder-Token": settings.token}
+    created = client.post(
+        "/api/workspaces", json={"path": str(tmp_path)}, headers=headers
+    ).json()
+    assert running.wait(2)
+
+    assert client.delete(f"/api/workspaces/{created['id']}", headers=headers).status_code == 200
+
+    snap = app.state.tasks.snapshot()
+    assert snap["active"] == []
+    assert any(
+        task["subject_id"] == created["id"] and task["state"] == "canceled"
+        for task in snap["recent"]
+    )
+    app.state.tasks.shutdown()

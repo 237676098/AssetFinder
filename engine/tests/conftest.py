@@ -1,11 +1,18 @@
 import json
 
 import pytest
-from PIL import Image
-
 from assetfinder.config import load_settings
 from assetfinder.core.db import Database
 from assetfinder.core.lancedb_store import VectorStore
+from assetfinder.core.tasks import TaskCenter
+from PIL import Image
+
+
+@pytest.fixture
+def task_center():
+    center = TaskCenter(lambda *_: None, throttle_seconds=0)
+    yield center
+    center.shutdown()
 
 
 @pytest.fixture

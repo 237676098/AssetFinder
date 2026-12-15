@@ -1,7 +1,6 @@
 import asyncio
 
 import pytest
-
 from assetfinder.core.events import EventBus
 
 
@@ -12,7 +11,7 @@ async def test_sse_event_format():
     stream = bus.stream()
     task = asyncio.create_task(stream.__anext__())
     await asyncio.sleep(0.01)
-    bus.publish("index_progress", {"done": 1})
+    bus.publish("activity", {"done": 1})
     event = await asyncio.wait_for(task, timeout=1)
-    assert event == {"type": "index_progress", "data": {"done": 1}}
+    assert event == {"type": "activity", "data": {"done": 1}}
     await stream.aclose()

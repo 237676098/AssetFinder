@@ -1,4 +1,4 @@
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request, Response
 
 router = APIRouter()
 
@@ -27,9 +27,6 @@ def list_models(request: Request) -> dict:
                 "version": manifest.version,
                 "size": sum(model_file.size for model_file in manifest.files),
                 "state": status.state,
-                "downloaded": status.downloaded,
-                "total": status.total,
-                "speed": status.speed,
                 "error": status.error,
             }
         ]
@@ -37,27 +34,12 @@ def list_models(request: Request) -> dict:
 
 
 @router.post("/api/models/{model_id}/download", status_code=202)
-def download_model(model_id: str, request: Request) -> dict:
+def download_model(model_id: str, request: Request, response: Response) -> dict:
     manager = _manager(request)
     if model_id != manager.manifest.id:
         raise _unknown(model_id)
-    manager.start_download()
-    return {"started": True}
-
-
-@router.post("/api/models/{model_id}/pause")
-def pause_model(model_id: str, request: Request) -> dict:
-    manager = _manager(request)
-    if model_id != manager.manifest.id:
-        raise _unknown(model_id)
-    manager.pause()
-    return {"paused": True}
-
-
-@router.post("/api/models/{model_id}/retry")
-def retry_model(model_id: str, request: Request) -> dict:
-    manager = _manager(request)
-    if model_id != manager.manifest.id:
-        raise _unknown(model_id)
-    manager.retry()
-    return {"retried": True}
+    task = manager.prepare(trigger="manual", force_download=True)
+    if task is None:
+        response.status_code = 200
+        return {"started": False, "reason": "already_ready"}
+    return {"started": True, "task_id": task.id}

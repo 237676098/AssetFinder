@@ -5,6 +5,7 @@ import React from "react";
 import { createRoot } from "react-dom/client";
 
 import { App } from "./app/App";
+import { ActivityProvider } from "./features/activity/ActivityProvider";
 import "./styles.css";
 
 const queryClient = new QueryClient({
@@ -27,7 +28,9 @@ createRoot(document.getElementById("root")!).render(
           token: { borderRadius: 8 },
         }}
       >
-        <App />
+        <ActivityProvider>
+          <App />
+        </ActivityProvider>
       </ConfigProvider>
     </QueryClientProvider>
   </React.StrictMode>,

@@ -13,6 +13,7 @@ from assetfinder.search.service import (
     combine_vectors,
     search_assets,
 )
+from support import scan_workspace_sync
 
 
 def _basis(index: int) -> list[float]:
@@ -24,7 +25,7 @@ def _basis(index: int) -> list[float]:
 def _seed_vectors(settings, db, store, tree):
     pipeline = IndexPipeline(db, settings, lambda event_type, payload: None)
     ws = add_workspace(db, str(tree))
-    pipeline.scan_workspace(ws.id)
+    scan_workspace_sync(pipeline, db, ws.id)
     cards, _ = list_asset_cards(
         db, kinds=None, workspace_id=ws.id, only_ready=False, offset=0, limit=100
     )
@@ -74,7 +75,7 @@ def test_two_char_chinese_keyword_hits(settings, db, tmp_path, fake_embedder, ve
     Image.new("RGB", (16, 16), "green").save(tree / "木箱.png")
     pipeline = IndexPipeline(db, settings, lambda event_type, payload: None)
     ws = add_workspace(db, str(tree))
-    pipeline.scan_workspace(ws.id)
+    scan_workspace_sync(pipeline, db, ws.id)
     cards, _ = list_asset_cards(db, kinds=None, workspace_id=ws.id, only_ready=False, offset=0, limit=10)
     asset = cards[0]
     vector_store.upsert([VectorRow(asset.id, ws.id, "image", "ready", _basis(0))])
@@ -94,7 +95,7 @@ def test_two_char_chinese_keyword_hits(settings, db, tmp_path, fake_embedder, ve
 def test_browse_without_query_uses_sqlite_pagination(settings, db, sample_tree):
     pipeline = IndexPipeline(db, settings, lambda event_type, payload: None)
     ws = add_workspace(db, str(sample_tree))
-    pipeline.scan_workspace(ws.id)
+    scan_workspace_sync(pipeline, db, ws.id)
     page = search_assets(
         db, None, None, SearchRequest(None, None, 0.0, SearchFilters(), limit=2, offset=0)
     )
@@ -106,7 +107,7 @@ def test_browse_without_query_uses_sqlite_pagination(settings, db, sample_tree):
 def test_filters_exclude_disabled_workspace(settings, db, sample_tree):
     pipeline = IndexPipeline(db, settings, lambda event_type, payload: None)
     ws = add_workspace(db, str(sample_tree))
-    pipeline.scan_workspace(ws.id)
+    scan_workspace_sync(pipeline, db, ws.id)
     update_workspace(db, ws.id, enabled=False)
     page = search_assets(
         db, None, None, SearchRequest(None, None, 0.0, SearchFilters(), limit=10, offset=0)
@@ -154,7 +155,7 @@ def test_keyword_search_works_without_embedder(settings, db, tmp_path):
     Image.new("RGB", (16, 16), "brown").save(tree / "木箱.png")
     pipeline = IndexPipeline(db, settings, lambda event_type, payload: None)
     ws = add_workspace(db, str(tree))
-    pipeline.scan_workspace(ws.id)
+    scan_workspace_sync(pipeline, db, ws.id)
     cards, _ = list_asset_cards(
         db, kinds=None, workspace_id=ws.id, only_ready=False, offset=0, limit=10
     )
@@ -173,7 +174,7 @@ def test_filename_does_not_affect_keyword_recall(settings, db, tmp_path):
     Image.new("RGB", (16, 16), "brown").save(tree / "木箱.png")
     pipeline = IndexPipeline(db, settings, lambda event_type, payload: None)
     ws = add_workspace(db, str(tree))
-    pipeline.scan_workspace(ws.id)
+    scan_workspace_sync(pipeline, db, ws.id)
 
     page = search_assets(
         db, None, None, SearchRequest("木箱", None, 0.0, SearchFilters(), limit=10, offset=0)
@@ -226,7 +227,7 @@ def test_size_filter_applies_to_semantic_candidates(
 def test_size_filter_excludes_unknown_dimensions(settings, db, sample_tree):
     pipeline = IndexPipeline(db, settings, lambda event_type, payload: None)
     ws = add_workspace(db, str(sample_tree))
-    pipeline.scan_workspace(ws.id)
+    scan_workspace_sync(pipeline, db, ws.id)
     with db.connect() as conn:
         conn.execute(
             "update assets set width = null, height = null where kind = 'spine'"
