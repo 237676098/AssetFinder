@@ -47,7 +47,7 @@ class EmbeddingBackfill:
                 task.checkpoint()
                 task.set_item(record.display_name)
             task.set_step("embed")
-            embedded = self._pipeline.embed_assets(batch)
+            embedded = self._pipeline.embed_assets(batch, invalidate_captions=False)
             for _ in batch:
                 task.advance()
             for _ in range(len(batch) - embedded):

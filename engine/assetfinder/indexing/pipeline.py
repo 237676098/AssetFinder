@@ -112,7 +112,9 @@ class IndexPipeline:
             and getattr(self._embedder, "ready", False)
         )
 
-    def embed_assets(self, records: Sequence[AssetRecord]) -> int:
+    def embed_assets(
+        self, records: Sequence[AssetRecord], *, invalidate_captions: bool = True
+    ) -> int:
         if self._vectors is None:
             return 0
         rows: list[VectorRow] = []
@@ -144,7 +146,7 @@ class IndexPipeline:
         except Exception:
             logger.exception("向量批量写入失败：%s 条", len(records))
             return 0
-        if self._caption_vectors is not None:
+        if invalidate_captions and self._caption_vectors is not None:
             try:
                 self._caption_vectors.delete(remove_ids)
             except Exception:

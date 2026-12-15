@@ -3,7 +3,7 @@ from assetfinder.core.assets_store import (
     count_assets_without_embeddings,
     list_assets_of_workspace,
 )
-from assetfinder.core.vector_store import VectorRow
+from assetfinder.core.vector_store import VectorRow, VectorStore
 from assetfinder.core.workspaces import add_workspace
 from assetfinder.indexing.backfill import EmbeddingBackfill
 from assetfinder.indexing.pipeline import IndexPipeline
@@ -57,7 +57,7 @@ def test_backfill_skips_failed_items_without_looping(
     pipeline.set_embedder(fake_embedder)
     attempted = []
 
-    def embed_assets(records):
+    def embed_assets(records, *, invalidate_captions=True):
         attempted.extend(record.id for record in records)
         return len(records) - 1
 
@@ -81,7 +81,7 @@ def test_backfill_embeds_each_batch_once(
     pipeline.set_embedder(fake_embedder)
     calls = []
 
-    def embed_assets(records):
+    def embed_assets(records, *, invalidate_captions=True):
         calls.append(len(records))
         return len(records)
 
@@ -118,6 +118,39 @@ def test_backfill_rewrites_vector_when_mark_is_null(
             "select embedding_version from assets where id = ?", (asset.id,)
         ).fetchone()[0]
     assert mark is not None
+
+
+def test_backfill_preserves_caption_vectors(
+    settings, db, sample_tree, task_center, fake_embedder, vector_store
+):
+    caption_vectors = VectorStore(db, "caption_vectors")
+    pipeline = IndexPipeline(
+        db,
+        settings,
+        lambda *_: None,
+        vectors=vector_store,
+        caption_vectors=caption_vectors,
+    )
+    pipeline.set_embedder(fake_embedder)
+    ws = add_workspace(db, str(sample_tree))
+    scan_workspace_sync(pipeline, db, ws.id)
+    asset = next(a for a in list_assets_of_workspace(db, ws.id) if a.kind == "image")
+    caption = [0.0] * 512
+    caption[5] = 1.0
+    caption_vectors.upsert(
+        [VectorRow(asset.id, ws.id, asset.kind, asset.status, caption)]
+    )
+    with db.connect() as conn:
+        conn.execute(
+            "update assets set embedding_version = null where id = ?", (asset.id,)
+        )
+
+    ctx = EmbeddingBackfill(db, pipeline, task_center).request()
+    assert ctx is not None
+    assert task_center.wait_until_terminal(ctx.id, 10)
+
+    assert vector_store.get_vector(asset.id) == fake_embedder.default
+    assert caption_vectors.get_vector(asset.id) == caption
 
 
 def test_backfill_returns_none_when_nothing_missing(

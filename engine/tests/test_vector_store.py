@@ -37,7 +37,7 @@ def test_upsert_search_replace_delete_and_get(db):
     assert store.all_vectors() == {"b": _vector(1)}
 
 
-def test_filters_multiple_kinds_workspaces_and_k_above_200(db):
+def test_filters_multiple_kinds_and_workspaces(db):
     store = VectorStore(db)
     store.upsert(
         [
@@ -68,12 +68,22 @@ def test_filters_multiple_kinds_workspaces_and_k_above_200(db):
             limit=10,
         )
     } == {"a", "c"}
-    assert {
-        hit.asset_id
-        for hit in store.search(
-            _vector(0), workspace_ids=None, kinds=None, only_ready=False, limit=250
-        )
-    } == {"a", "b", "c"}
+
+
+def test_search_limit_above_200_returns_all_rows(db):
+    store = VectorStore(db)
+    vector = _vector(0)
+    store.upsert(
+        [
+            VectorRow(f"a{index:03d}", "w1", "image", "ready", vector)
+            for index in range(205)
+        ]
+    )
+    hits = store.search(
+        vector, workspace_ids=None, kinds=None, only_ready=False, limit=250
+    )
+    assert len(hits) == 205
+    assert {hit.asset_id for hit in hits} == {f"a{index:03d}" for index in range(205)}
 
 
 def test_empty_workspace_set_and_remove_ids(db):
@@ -98,6 +108,17 @@ def test_empty_workspace_set_and_remove_ids(db):
 def test_invalid_table_name_is_rejected(db):
     with pytest.raises(ValueError):
         VectorStore(db, "assets")
+
+
+def test_invalid_query_vector_returns_empty(db):
+    store = VectorStore(db)
+    store.upsert([VectorRow("a", "w1", "image", "ready", _vector(0))])
+    assert (
+        store.search(
+            ["x"], workspace_ids=None, kinds=None, only_ready=False, limit=10
+        )
+        == []
+    )
 
 
 def test_search_returns_empty_when_table_is_missing(db):

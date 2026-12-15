@@ -32,18 +32,26 @@ class VectorHit:
     score: float
 
 
+def _remove_legacy_dir(legacy: Path) -> None:
+    if not legacy.exists():
+        return
+    try:
+        shutil.rmtree(legacy)
+        logger.warning("已删除旧 LanceDB 向量目录：%s", legacy)
+    except OSError:
+        logger.exception("删除旧 LanceDB 目录失败：%s", legacy)
+
+
 def migrate_vector_store(database: Database, data_dir: Path) -> None:
-    """升级到 sqlite-vec 时删除旧 LanceDB 目录并触发一次全量补算。"""
+    """升级到 sqlite-vec 时删除旧 LanceDB 目录并清空向量标记，由补算重算。
+
+    每次启动都会尝试删除旧目录，删除失败只记录日志，下次启动重试；
+    版本值仍会写入，避免每次启动都清空全部 embedding_version。
+    """
+    _remove_legacy_dir(data_dir / "lance")
     old = get_str(database, "vector_store_version")
     if old == VECTOR_STORE_VERSION:
         return
-    legacy = data_dir / "lance"
-    if legacy.exists():
-        try:
-            shutil.rmtree(legacy)
-            logger.warning("已删除旧 LanceDB 向量目录：%s", legacy)
-        except OSError:
-            logger.exception("删除旧 LanceDB 目录失败：%s", legacy)
     cleared = clear_embedding_versions(database)
     set_str(database, "vector_store_version", VECTOR_STORE_VERSION)
     logger.warning(
@@ -118,9 +126,9 @@ class VectorStore:
         limit = max(1, int(limit))
         workspace_values = [None] if workspace_ids is None else list(workspace_ids)
         kind_values = [None] if kinds is None else list(kinds)
-        query_blob = _serialize(vector)
         scores: dict[str, float] = {}
         try:
+            query_blob = _serialize(vector)
             with self._database.connect() as conn:
                 for workspace_id in workspace_values:
                     for kind in kind_values:
