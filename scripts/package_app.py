@@ -66,6 +66,8 @@ def build_engine() -> None:
             str(BUILD / "spec"),
             "--collect-data",
             "cn_clip",
+            "--collect-binaries",
+            "sqlite_vec",
             "--collect-submodules",
             "uvicorn",
             "--collect-submodules",
