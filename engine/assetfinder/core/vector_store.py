@@ -83,7 +83,11 @@ class VectorStore:
         rows: Sequence[VectorRow],
         remove_ids: Collection[str] = (),
     ) -> None:
-        ids = set(remove_ids) | {row.asset_id for row in rows}
+        # 同一批里若出现重复 asset_id（例如重复发现同一素材），后写入的覆盖前一条；
+        # 先按 id 去重，避免 vec0 主键冲突导致整批回滚。
+        by_id = {row.asset_id: row for row in rows}
+        rows = list(by_id.values())
+        ids = set(remove_ids) | set(by_id)
         with self._database.connect() as conn:
             if ids:
                 conn.executemany(

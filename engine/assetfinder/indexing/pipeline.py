@@ -209,6 +209,9 @@ class IndexPipeline:
             task.checkpoint()
             task.set_item(discovered_asset.display_name)
             current_id = asset_id(run.workspace.id, discovered_asset.primary_path)
+            if current_id in run.seen:
+                task.advance()
+                continue
             run.seen.add(current_id)
             current = run.existing.get(current_id)
 

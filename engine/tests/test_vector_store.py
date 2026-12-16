@@ -132,3 +132,15 @@ def test_search_returns_empty_when_table_is_missing(db):
         )
         == []
     )
+
+
+def test_upsert_deduplicates_repeated_asset_rows(db):
+    store = VectorStore(db)
+    store.upsert(
+        [
+            VectorRow("a", "w1", "image", "ready", _vector(0)),
+            VectorRow("a", "w1", "image", "ready", _vector(1)),
+        ]
+    )
+    assert store.get_vector("a") == _vector(1)
+    assert store.all_vectors() == {"a": _vector(1)}
