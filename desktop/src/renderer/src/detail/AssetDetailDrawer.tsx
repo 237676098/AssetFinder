@@ -1,4 +1,13 @@
-import { Button, Descriptions, Drawer, Flex, Tag, Typography } from "antd";
+import {
+  Button,
+  Descriptions,
+  Drawer,
+  Flex,
+  Tag,
+  Tooltip,
+  Typography,
+  message,
+} from "antd";
 import { useEffect, useState } from "react";
 
 import { buildApiUrl } from "../../../shared/api";
@@ -13,6 +22,7 @@ interface Props {
 
 export function AssetDetailDrawer({ assetId, onClose, onSimilar }: Props) {
   const [detail, setDetail] = useState<AssetDetail | null>(null);
+  const [copying, setCopying] = useState(false);
   const engine = window.assetfinder.engine;
 
   useEffect(() => {
@@ -31,6 +41,21 @@ export function AssetDetailDrawer({ assetId, onClose, onSimilar }: Props) {
     ? buildApiUrl(engine.baseUrl, detail.preview_url, engine.token)
     : null;
   const meta = (detail?.meta ?? {}) as AssetMeta;
+
+  const onCopy = async () => {
+    if (!detail || copying) {
+      return;
+    }
+    setCopying(true);
+    try {
+      const count = await window.assetfinder.copyAssetFiles(detail.id);
+      message.success(`已复制 ${count} 个原始文件`);
+    } catch (exc) {
+      message.error(exc instanceof Error ? exc.message : "复制失败");
+    } finally {
+      setCopying(false);
+    }
+  };
 
   return (
     <Drawer open={detail !== null} onClose={onClose} width={560}>
@@ -81,7 +106,12 @@ export function AssetDetailDrawer({ assetId, onClose, onSimilar }: Props) {
             <Descriptions.Item label="状态">{detail.status}</Descriptions.Item>
             <Descriptions.Item label="路径">{detail.primary_path}</Descriptions.Item>
             <Descriptions.Item label="操作">
-              <Flex gap={8}>
+              <Flex gap={8} wrap>
+                <Tooltip title="复制原始资源文件（Spine 同时复制 atlas/贴图）">
+                  <Button loading={copying} onClick={() => void onCopy()}>
+                    复制
+                  </Button>
+                </Tooltip>
                 <Button onClick={() => onSimilar(detail)}>搜相似</Button>
                 <Button onClick={() => window.assetfinder.revealPath(detail.primary_path)}>
                   定位

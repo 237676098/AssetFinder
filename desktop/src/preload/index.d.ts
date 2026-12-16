@@ -9,6 +9,7 @@ declare global {
       platform: string;
       pickFolder: () => Promise<string | null>;
       revealPath: (path: string) => Promise<void>;
+      copyAssetFiles: (assetId: string) => Promise<number>;
       mcpInfo: () => Promise<McpInfo>;
     };
   }
